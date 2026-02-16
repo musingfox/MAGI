@@ -1,8 +1,21 @@
 package core
 
 import (
+	"context"
 	"time"
 )
+
+// Orchestrator manages the multi-agent evaluation lifecycle
+type Orchestrator interface {
+	// Evaluate runs multi-agent evaluation
+	Evaluate(ctx context.Context, req EvaluationRequest) (*EvaluationResult, error)
+
+	// GetStatus retrieves the status of an ongoing evaluation
+	GetStatus(evaluationID string) (*EvaluationStatus, error)
+
+	// Cancel cancels an ongoing evaluation
+	Cancel(evaluationID string) error
+}
 
 // EvaluationRequest represents a request for multi-agent evaluation
 type EvaluationRequest struct {
