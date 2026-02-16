@@ -1,0 +1,77 @@
+# MAGI Configuration File
+
+[general]
+version = "1.0"
+environment = "development"  # development | production
+
+# Agent Configurations
+[[agents]]
+name = "conservative_agent"
+provider = "openai"
+model = "gpt-4-turbo"
+system_prompt = "You are a conservative analyst. Prioritize risk assessment and provide cautious recommendations."
+temperature = 0.3
+
+[[agents]]
+name = "creative_agent"
+provider = "anthropic"
+model = "claude-3-5-sonnet-20241022"
+system_prompt = "You are a creative thinker. Explore novel possibilities and innovative solutions."
+temperature = 0.9
+
+[[agents]]
+name = "balanced_agent"
+provider = "openai"
+model = "gpt-4"
+system_prompt = "You are a balanced evaluator. Consider all perspectives objectively."
+temperature = 0.6
+
+# Consensus Configuration
+[consensus]
+strategy = "structured"  # structured | judge
+threshold = 0.85  # 0.0 - 1.0
+max_discussion_rounds = 3
+enable_llm_judge = true  # Fallback to LLM judge for ambiguous cases
+
+# Execution Configuration
+[execution]
+timeout_per_agent = 60  # seconds
+parallel = true
+retry_on_failure = true
+max_retries = 2
+agent_pool_size = 10  # Max concurrent agents
+
+# Provider API Keys (use environment variables)
+[providers]
+openai_api_key = "${OPENAI_API_KEY}"
+anthropic_api_key = "${ANTHROPIC_API_KEY}"
+google_api_key = "${GOOGLE_API_KEY}"
+ollama_base_url = "${OLLAMA_BASE_URL:-http://localhost:11434}"
+
+# Storage Configuration
+[storage]
+enable_cache = true
+cache_backend = "memory"  # memory | sqlite
+cache_ttl = 3600  # seconds
+sqlite_path = "./magi-cache.db"
+
+# Logging Configuration
+[logging]
+level = "info"  # debug | info | warn | error
+format = "json"  # json | text
+output = "stdout"  # stdout | file
+file_path = "./logs/magi.log"
+
+# CLI Configuration
+[cli]
+default_output_format = "text"  # text | json | markdown
+colorize = true
+show_progress = true
+
+# Web Server Configuration
+[web]
+host = "0.0.0.0"
+port = 8080
+enable_cors = true
+enable_websocket = true
+max_concurrent_evaluations = 100

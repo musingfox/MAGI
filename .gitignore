@@ -1,0 +1,20 @@
+# Agent Workspace
+.agents/.state/
+
+# Common build artifacts
+node_modules/
+dist/
+build/
+*.pyc
+__pycache__/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db

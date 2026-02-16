@@ -1,0 +1,105 @@
+package core
+
+import (
+	"time"
+)
+
+// EvaluationRequest represents a request for multi-agent evaluation
+type EvaluationRequest struct {
+	Topic               string        `json:"topic"`
+	Agents              []AgentConfig `json:"agents"`
+	ConsensusStrategy   string        `json:"consensus_strategy"` // "structured" or "judge"
+	ConsensusThreshold  float64       `json:"consensus_threshold"`
+	MaxDiscussionRounds int           `json:"max_discussion_rounds"`
+	Timeout             time.Duration `json:"timeout"`
+}
+
+// AgentConfig defines configuration for a single agent
+type AgentConfig struct {
+	Name         string                 `json:"name"`
+	Provider     string                 `json:"provider"` // "openai", "anthropic", etc.
+	Model        string                 `json:"model"`
+	SystemPrompt string                 `json:"system_prompt"`
+	Temperature  float64                `json:"temperature"`
+	Extra        map[string]interface{} `json:"extra,omitempty"`
+}
+
+// EvaluationResult represents the final result of an evaluation
+type EvaluationResult struct {
+	ID                     string              `json:"id"`
+	Topic                  string              `json:"topic"`
+	AgentResponses         []AgentResponse     `json:"agent_responses"`
+	ConsensusResult        *ConsensusResult    `json:"consensus_result"`
+	DiscussionRounds       int                 `json:"discussion_rounds"`
+	TotalTime              time.Duration       `json:"total_time"`
+	ClarificationNeeded    bool                `json:"clarification_needed"`
+	ClarificationQuestions []string            `json:"clarification_questions,omitempty"`
+	FinalConclusion        string              `json:"final_conclusion,omitempty"`
+	Status                 EvaluationStatusType `json:"status"`
+}
+
+// AgentResponse represents a single agent's response
+type AgentResponse struct {
+	AgentName      string                    `json:"agent_name"`
+	Provider       string                    `json:"provider"`
+	Model          string                    `json:"model"`
+	ResponseText   string                    `json:"response_text"`
+	Timestamp      time.Time                 `json:"timestamp"`
+	ExecutionTime  time.Duration             `json:"execution_time"`
+	TokensUsed     int                       `json:"tokens_used"`
+	Error          string                    `json:"error,omitempty"`
+	StructuredData *AgentStructuredResponse  `json:"structured_data,omitempty"`
+}
+
+// AgentStructuredResponse defines the schema for structured agent responses
+type AgentStructuredResponse struct {
+	Conclusion   string                 `json:"conclusion"`
+	Confidence   float64                `json:"confidence"` // 0.0 - 1.0
+	Reasoning    []string               `json:"reasoning"`
+	Concerns     []string               `json:"concerns,omitempty"`
+	Alternatives []string               `json:"alternatives,omitempty"`
+	Metadata     map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// EvaluationStatusType represents the current state of an evaluation
+type EvaluationStatusType string
+
+const (
+	StatusPending   EvaluationStatusType = "pending"
+	StatusRunning   EvaluationStatusType = "running"
+	StatusConsensus EvaluationStatusType = "consensus_reached"
+	StatusDivergent EvaluationStatusType = "divergent"
+	StatusFailed    EvaluationStatusType = "failed"
+	StatusCancelled EvaluationStatusType = "cancelled"
+)
+
+// EvaluationStatus represents the current status of an ongoing evaluation
+type EvaluationStatus struct {
+	ID              string               `json:"id"`
+	Status          EvaluationStatusType `json:"status"`
+	StartTime       time.Time            `json:"start_time"`
+	CurrentRound    int                  `json:"current_round"`
+	CompletedAgents int                  `json:"completed_agents"`
+	TotalAgents     int                  `json:"total_agents"`
+	Error           string               `json:"error,omitempty"`
+}
+
+// ConsensusResult represents the result of consensus detection
+type ConsensusResult struct {
+	Status           ConsensusStatus `json:"status"`
+	Confidence       float64         `json:"confidence"` // 0.0 - 1.0
+	MajorityPosition string          `json:"majority_position,omitempty"`
+	AgreementPoints  []string        `json:"agreement_points"`
+	DivergentPoints  []string        `json:"divergent_points"`
+	OutlierAgents    []string        `json:"outlier_agents,omitempty"`
+	Reasoning        string          `json:"reasoning"` // Explanation of consensus decision
+}
+
+// ConsensusStatus represents the consensus state
+type ConsensusStatus string
+
+const (
+	ConsensusReached ConsensusStatus = "consensus_reached"
+	Divergent        ConsensusStatus = "divergent"
+	PartialConsensus ConsensusStatus = "partial_consensus"
+)
