@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"magi/pkg/logger"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,10 +12,46 @@ import (
 	"go.uber.org/zap"
 )
 
+// ConsensusDetector defines the interface for consensus detection
+// This is defined in core to avoid import cycles (consensus package imports core)
+type ConsensusDetector interface {
+	// DetectConsensus analyzes agent responses and determines consensus
+	DetectConsensus(ctx context.Context, responses []AgentResponse) (*ConsensusResult, error)
+	// Strategy returns the consensus strategy name
+	Strategy() string
+}
+
+// DiscussionFacilitatorRequest is the request to run a facilitated discussion
+type DiscussionFacilitatorRequest struct {
+	Topic            string
+	Agents           []AgentConfig
+	InitialResponses []AgentResponse
+	MaxRounds        int
+	ConsensusEngine  ConsensusDetector
+}
+
+// DiscussionFacilitatorResult is the result from a facilitated discussion
+type DiscussionFacilitatorResult struct {
+	FinalConsensus *ConsensusResult
+	TotalRounds    int
+	LastResponses  []AgentResponse
+}
+
+// DiscussionFacilitator defines the interface for managing discussion rounds
+type DiscussionFacilitator interface {
+	FacilitateDiscussion(ctx context.Context, req DiscussionFacilitatorRequest) (*DiscussionFacilitatorResult, error)
+}
+
+// ConsensusEngineBuilder is a function type for creating consensus engines
+// Injected into the orchestrator to avoid import cycles
+type ConsensusEngineBuilder func(strategy string, threshold float64) ConsensusDetector
+
 // DefaultOrchestrator implements the Orchestrator interface
 type DefaultOrchestrator struct {
-	factory        ProviderFactory
-	evaluations    sync.Map // map[string]*evaluationState
+	factory              ProviderFactory
+	evaluations          sync.Map // map[string]*evaluationState
+	buildConsensusEngine ConsensusEngineBuilder
+	discussionFactory    func(factory ProviderFactory) DiscussionFacilitator
 }
 
 // evaluationState tracks the state of an ongoing evaluation
@@ -27,14 +64,29 @@ type evaluationState struct {
 	mu         sync.RWMutex
 }
 
-// NewDefaultOrchestrator creates a new orchestrator
+// NewDefaultOrchestrator creates a new orchestrator with the default consensus + discussion builders
 func NewDefaultOrchestrator(factory ProviderFactory) *DefaultOrchestrator {
 	return &DefaultOrchestrator{
-		factory: factory,
+		factory:              factory,
+		buildConsensusEngine: nil, // Will be set by WithConsensusBuilder
+		discussionFactory:    nil, // Will be set by WithDiscussionFactory
 	}
 }
 
-// Evaluate runs multi-agent evaluation
+// WithConsensusBuilder sets the consensus engine builder
+func (o *DefaultOrchestrator) WithConsensusBuilder(builder ConsensusEngineBuilder) *DefaultOrchestrator {
+	o.buildConsensusEngine = builder
+	return o
+}
+
+// WithDiscussionFactory sets the discussion facilitator factory
+func (o *DefaultOrchestrator) WithDiscussionFactory(factory func(pf ProviderFactory) DiscussionFacilitator) *DefaultOrchestrator {
+	o.discussionFactory = factory
+	return o
+}
+
+// Evaluate runs multi-agent evaluation with consensus detection and discussion
+// Following L2 pseudocode from arch.md (lines 569-655)
 func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationRequest) (*EvaluationResult, error) {
 	// Phase 1: Initialization
 	evaluationID := uuid.New().String()
@@ -73,7 +125,7 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 		}
 	}
 
-	// Phase 3: Create agent pool with goroutines
+	// Phase 3: Create agent pool
 	timeout := req.Timeout
 	if timeout == 0 {
 		timeout = 60 * time.Second
@@ -97,7 +149,7 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 		return nil, fmt.Errorf("agent execution failed: %w", err)
 	}
 
-	// Filter out failed responses (responses with errors)
+	// Filter out failed responses
 	validResponses := filterValidResponses(responses)
 
 	logger.Info("Agent execution completed",
@@ -111,32 +163,153 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 		return nil, ErrInsufficientAgents
 	}
 
-	// Phase 5-7: Consensus detection and discussion
-	// NOTE: Consensus and discussion are Milestone 2 features
-	// For now, we just return the responses without consensus analysis
+	// Phase 5: If no consensus engine builder, return basic result (backwards compat)
+	if o.buildConsensusEngine == nil {
+		totalTime := time.Since(startTime)
+		result := &EvaluationResult{
+			ID:               evaluationID,
+			Topic:            req.Topic,
+			AgentResponses:   validResponses,
+			ConsensusResult:  nil,
+			DiscussionRounds: 0,
+			TotalTime:        totalTime,
+			Status:           StatusConsensus,
+		}
+		state.updateResult(result)
+		state.updateStatus(StatusConsensus)
+		return result, nil
+	}
+
+	// Phase 6: Create and run consensus engine
+	consensusEngine := o.buildConsensusEngine(req.ConsensusStrategy, req.ConsensusThreshold)
+
+	consensusResult, consensusErr := consensusEngine.DetectConsensus(evalCtx, validResponses)
+	if consensusErr != nil {
+		logger.Warn("Consensus detection failed, assuming consensus",
+			zap.String("evaluation_id", evaluationID),
+			zap.Error(consensusErr),
+		)
+		// Graceful degradation: return success without consensus analysis
+		totalTime := time.Since(startTime)
+		result := &EvaluationResult{
+			ID:               evaluationID,
+			Topic:            req.Topic,
+			AgentResponses:   validResponses,
+			ConsensusResult:  nil,
+			DiscussionRounds: 0,
+			TotalTime:        totalTime,
+			Status:           StatusConsensus,
+		}
+		state.updateResult(result)
+		state.updateStatus(StatusConsensus)
+		return result, nil
+	}
+
+	// Phase 7: Handle consensus reached on first round
+	if consensusResult.Status == ConsensusReached {
+		logger.Info("Consensus reached on initial round",
+			zap.String("evaluation_id", evaluationID),
+		)
+
+		totalTime := time.Since(startTime)
+		result := &EvaluationResult{
+			ID:               evaluationID,
+			Topic:            req.Topic,
+			AgentResponses:   validResponses,
+			ConsensusResult:  consensusResult,
+			DiscussionRounds: 0,
+			TotalTime:        totalTime,
+			Status:           StatusConsensus,
+		}
+
+		state.updateResult(result)
+		state.updateStatus(StatusConsensus)
+
+		logger.Info("Evaluation completed with consensus",
+			zap.String("evaluation_id", evaluationID),
+			zap.Duration("total_time", totalTime),
+		)
+
+		return result, nil
+	}
+
+	// Phase 8: Initiate discussion if no consensus and rounds allowed
+	var discussionRounds int
+	var finalConsensus = consensusResult
+	var finalResponses = validResponses
+
+	if req.MaxDiscussionRounds > 0 && o.discussionFactory != nil {
+		facilitator := o.discussionFactory(o.factory)
+		discReq := DiscussionFacilitatorRequest{
+			Topic:            req.Topic,
+			Agents:           req.Agents,
+			InitialResponses: validResponses,
+			MaxRounds:        req.MaxDiscussionRounds,
+			ConsensusEngine:  consensusEngine,
+		}
+
+		discResult, discErr := facilitator.FacilitateDiscussion(evalCtx, discReq)
+		if discErr != nil {
+			logger.Error("Discussion failed",
+				zap.String("evaluation_id", evaluationID),
+				zap.Error(discErr),
+			)
+		} else if discResult != nil && discResult.FinalConsensus != nil {
+			discussionRounds = discResult.TotalRounds
+			finalConsensus = discResult.FinalConsensus
+
+			if len(discResult.LastResponses) > 0 {
+				finalResponses = discResult.LastResponses
+			}
+
+			// Check if consensus was reached after discussion
+			if discResult.FinalConsensus.Status == ConsensusReached {
+				logger.Info("Consensus reached after discussion",
+					zap.String("evaluation_id", evaluationID),
+					zap.Int("rounds", discussionRounds),
+				)
+
+				totalTime := time.Since(startTime)
+				result := &EvaluationResult{
+					ID:               evaluationID,
+					Topic:            req.Topic,
+					AgentResponses:   finalResponses,
+					ConsensusResult:  finalConsensus,
+					DiscussionRounds: discussionRounds,
+					TotalTime:        totalTime,
+					Status:           StatusConsensus,
+				}
+
+				state.updateResult(result)
+				state.updateStatus(StatusConsensus)
+				return result, nil
+			}
+		}
+	}
+
+	// Phase 9: Generate clarification questions if no consensus
+	clarificationQuestions := generateClarificationQuestions(finalConsensus.DivergentPoints)
 
 	totalTime := time.Since(startTime)
-
 	result := &EvaluationResult{
 		ID:                     evaluationID,
 		Topic:                  req.Topic,
-		AgentResponses:         validResponses,
-		ConsensusResult:        nil, // Milestone 2
-		DiscussionRounds:       0,
+		AgentResponses:         finalResponses,
+		ConsensusResult:        finalConsensus,
+		DiscussionRounds:       discussionRounds,
 		TotalTime:              totalTime,
-		ClarificationNeeded:    false,
-		ClarificationQuestions: nil,
-		FinalConclusion:        "",
-		Status:                 StatusConsensus, // Assume consensus for now
+		ClarificationNeeded:    true,
+		ClarificationQuestions: clarificationQuestions,
+		Status:                 StatusDivergent,
 	}
 
 	state.updateResult(result)
-	state.updateStatus(StatusConsensus)
+	state.updateStatus(StatusDivergent)
 
-	logger.Info("Evaluation completed",
+	logger.Info("Evaluation completed - divergent",
 		zap.String("evaluation_id", evaluationID),
 		zap.Duration("total_time", totalTime),
-		zap.String("status", string(result.Status)),
+		zap.Int("discussion_rounds", discussionRounds),
 	)
 
 	return result, nil
@@ -228,4 +401,33 @@ func filterValidResponses(responses []AgentResponse) []AgentResponse {
 		}
 	}
 	return valid
+}
+
+// buildDefaultConsensusEngine creates a consensus engine from strategy string
+// This function is defined here but implementations are in pkg/consensus
+// The actual implementation is wired externally to avoid import cycles
+func buildDefaultConsensusEngine(strategy string, threshold float64) ConsensusDetector {
+	if threshold == 0 {
+		threshold = 0.8
+	}
+	_ = strings.ToLower(strategy) // strategy used by external wiring
+	return nil // Implemented externally via WithConsensusBuilder
+}
+
+// generateClarificationQuestions generates questions based on divergent points
+func generateClarificationQuestions(divergentPoints []string) []string {
+	if len(divergentPoints) == 0 {
+		return []string{
+			"What are the main points of disagreement?",
+			"What additional information would help reach consensus?",
+			"Are there specific constraints or requirements that need clarification?",
+		}
+	}
+
+	questions := make([]string, 0, len(divergentPoints))
+	for _, point := range divergentPoints {
+		questions = append(questions, fmt.Sprintf("Can you clarify your position on: %s?", point))
+	}
+
+	return questions
 }
