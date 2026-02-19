@@ -12,9 +12,9 @@ MAGI is a multi-agent consensus evaluation system that calls N agents (default 3
 
 ## Project Status
 
-**Current Milestone**: 1 - Core Foundation ✅ **COMPLETE**
+**Current Milestone**: 2 - Consensus & Discussion ✅ **COMPLETE**
 
-### Completed Stages (7/7)
+### Milestone 1: Core Foundation ✅ (Stages 7/7)
 
 - ✅ **Stage 1**: Project Setup + Core Types
   - Go module initialized
@@ -59,14 +59,51 @@ MAGI is a multi-agent consensus evaluation system that calls N agents (default 3
   - GetStatus() and Cancel() support
   - 12/12 tests passing
 
-**Total**: 52 tests passing | 82.8% average coverage
+**Milestone 1 Total**: 52 tests passing | 82.8% average coverage
+
+### Milestone 2: Consensus & Discussion ✅ (Stages 5/5)
+
+- ✅ **Stage 1**: Structured Consensus Engine
+  - Similarity-based consensus detection
+  - Confidence scoring and thresholds
+  - Agreement/divergent point identification
+  - 12/12 tests passing
+
+- ✅ **Stage 2**: LLM Judge Fallback
+  - Provider-agnostic LLM-based judging
+  - Structured prompt engineering
+  - Error handling and retries
+  - 9/9 tests passing
+
+- ✅ **Stage 3**: Hybrid Consensus Engine
+  - Structured first, judge fallback
+  - Cost-optimized strategy
+  - Combined reasoning
+  - 7/7 tests passing
+
+- ✅ **Stage 4**: Discussion Manager
+  - Multi-round discussion orchestration
+  - Context building for agents
+  - Clarification question generation
+  - 12/12 tests passing
+
+- ✅ **Stage 5**: Orchestrator Integration
+  - Complete evaluation flow (Phases 1-7)
+  - End-to-end integration tests
+  - Import cycle resolution via DI
+  - 6/6 tests passing
+
+**Milestone 2 Total**: 45 new tests | 91.4% consensus, 88.0% discussion coverage
+
+**Project Total**: 97 tests passing | 85.8% average coverage
 
 ### Next Milestone
 
-**Milestone 2**: Consensus & Discussion (Coming Soon)
-- Consensus detection engine (structured output strategy)
-- LLM judge fallback
-- Discussion manager for multi-round evaluation
+**Milestone 3**: CLI Tool (In Progress)
+- Cobra-based command-line interface
+- Interactive evaluation mode
+- Multiple output formats (text, JSON, markdown)
+- Configuration management commands
 
 ## Installation
 
@@ -119,14 +156,19 @@ magi/
 ├── pkg/
 │   ├── core/          # Core business logic (pool, orchestrator, models, errors)
 │   ├── providers/     # AI provider adapters (OpenAI, Anthropic)
-│   ├── config/        # Configuration management
+│   ├── config/        # Configuration management (TOML + Viper)
 │   ├── logger/        # Structured logging (Zap wrapper)
-│   ├── consensus/     # Consensus detection (Milestone 2)
-│   └── discussion/    # Discussion management (Milestone 2)
+│   ├── consensus/     # Consensus detection ✅ (structured, judge, hybrid)
+│   └── discussion/    # Discussion management ✅ (manager, context)
 ├── cmd/
-│   ├── cli/          # CLI application (Milestone 3)
-│   └── web/          # Web server (Milestone 4)
+│   ├── cli/          # CLI application (Milestone 3 - In Progress)
+│   └── web/          # Web server (Milestone 4 - Planned)
+├── internal/
+│   ├── cli/          # CLI-specific logic
+│   └── web/          # Web-specific logic
 ├── config.example.toml
+├── MILESTONE1_SUMMARY.md
+├── MILESTONE2_SUMMARY.md
 └── README.md
 ```
 
