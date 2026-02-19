@@ -12,7 +12,7 @@ MAGI is a multi-agent consensus evaluation system that calls N agents (default 3
 
 ## Project Status
 
-**Current Milestone**: 2 - Consensus & Discussion ✅ **COMPLETE**
+**Current Milestone**: 3 - CLI Tool ✅ **COMPLETE**
 
 ### Milestone 1: Core Foundation ✅ (Stages 7/7)
 
@@ -95,15 +95,53 @@ MAGI is a multi-agent consensus evaluation system that calls N agents (default 3
 
 **Milestone 2 Total**: 45 new tests | 91.4% consensus, 88.0% discussion coverage
 
-**Project Total**: 97 tests passing | 85.8% average coverage
+**Milestone 3**: CLI Tool ✅ (Stages 6/6)
+
+- ✅ **Stage 1**: Cobra CLI Foundation
+  - Root command with global flags
+  - Viper configuration integration
+  - Logger initialization
+  - 7/7 tests passing
+
+- ✅ **Stage 2**: Eval Command
+  - Topic evaluation via CLI
+  - Flag-based configuration override
+  - Orchestrator integration
+  - 7/7 tests passing
+
+- ✅ **Stage 3**: Output Formatters
+  - Text formatter (with colors)
+  - JSON formatter (pretty-print)
+  - Markdown formatter
+  - 17/17 tests passing
+
+- ✅ **Stage 4**: Config & Providers Commands
+  - config init/validate/show
+  - providers list/test
+  - 6/6 tests passing
+
+- ✅ **Stage 5**: Integration Tests
+  - CLI build verification
+  - Help command tests
+  - Config initialization tests
+  - 3/3 tests passing
+
+- ✅ **Stage 6**: Documentation
+  - CLI user guide (docs/cli.md)
+  - README updates
+  - Usage examples
+
+**Milestone 3 Total**: 40 new tests | CLI fully functional
+
+**Project Total**: 137+ tests passing | Full CLI implementation
 
 ### Next Milestone
 
-**Milestone 3**: CLI Tool (In Progress)
-- Cobra-based command-line interface
-- Interactive evaluation mode
-- Multiple output formats (text, JSON, markdown)
-- Configuration management commands
+**Milestone 4**: Web API (Planned)
+- REST API with Gin framework
+- WebSocket support for real-time updates
+- OpenAPI documentation
+- Web UI integration
 
 ## Installation
 
@@ -112,26 +150,84 @@ MAGI is a multi-agent consensus evaluation system that calls N agents (default 3
 git clone https://github.com/yourusername/magi.git
 cd magi
 
-# Build
+# Build CLI
 go build -o magi ./cmd/cli
+
+# Or install globally
+go install ./cmd/cli
 
 # Run tests
 go test ./...
 ```
 
-## Configuration
+## Quick Start (CLI)
 
-Copy `config.example.toml` to `config.toml` and configure:
+1. **Initialize configuration**:
 
 ```bash
-cp config.example.toml config.toml
+magi config init
 ```
 
-Set required environment variables:
+2. **Set API keys**:
 
 ```bash
 export OPENAI_API_KEY="sk-..."
 export ANTHROPIC_API_KEY="sk-ant-..."
+```
+
+3. **Validate configuration**:
+
+```bash
+magi config validate
+```
+
+4. **Run your first evaluation**:
+
+```bash
+magi eval "Should we adopt microservices architecture?"
+```
+
+For detailed CLI documentation, see [docs/cli.md](docs/cli.md).
+
+## CLI Usage
+
+### Basic Evaluation
+
+```bash
+# Text output (default)
+magi eval "What database should we use for our app?"
+
+# JSON output
+magi eval "Security best practices" --format json
+
+# Markdown output
+magi eval "Architecture recommendations" --format markdown > report.md
+```
+
+### Advanced Options
+
+```bash
+# Custom consensus threshold
+magi eval "Critical decision" --consensus-threshold 0.95
+
+# Limit discussion rounds
+magi eval "Quick decision" --max-rounds 1
+
+# Use fewer agents for faster response
+magi eval "Simple question" --agents 2
+```
+
+### Configuration Management
+
+```bash
+# List available providers
+magi providers list
+
+# Test provider connectivity
+magi providers test openai
+
+# Show current configuration
+magi config show
 ```
 
 ## Testing

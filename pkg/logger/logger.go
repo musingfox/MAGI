@@ -143,6 +143,11 @@ func With(fields ...zap.Field) *Logger {
 	return nil
 }
 
+// SetLogger sets the global logger from an external zap.Logger
+func SetLogger(zapLogger *zap.Logger) {
+	globalLogger = &Logger{Logger: zapLogger}
+}
+
 // parseLevel converts string level to zapcore.Level
 func parseLevel(level string) (zapcore.Level, error) {
 	switch level {

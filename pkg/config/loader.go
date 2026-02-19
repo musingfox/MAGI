@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/BurntSushi/toml"
+	"github.com/spf13/viper"
 )
 
 // LoadConfig loads configuration from a TOML file
@@ -26,6 +27,15 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to parse TOML config: %w", err)
 	}
 
+	return &cfg, nil
+}
+
+// LoadConfigFromViper loads configuration from a viper instance
+func LoadConfigFromViper(v *viper.Viper) (*Config, error) {
+	var cfg Config
+	if err := v.Unmarshal(&cfg); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
+	}
 	return &cfg, nil
 }
 
