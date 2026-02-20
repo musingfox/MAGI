@@ -12,7 +12,7 @@ MAGI is a multi-agent consensus evaluation system that calls N agents (default 3
 
 ## Project Status
 
-**Current Milestone**: 3 - CLI Tool ✅ **COMPLETE**
+**Current Milestone**: 3.5 - Core Enhancements ✅ **COMPLETE**
 
 ### Milestone 1: Core Foundation ✅ (Stages 7/7)
 
@@ -133,7 +133,31 @@ MAGI is a multi-agent consensus evaluation system that calls N agents (default 3
 
 **Milestone 3 Total**: 40 new tests | CLI fully functional
 
-**Project Total**: 137+ tests passing | Full CLI implementation
+### Milestone 3.5: Core Enhancements ✅ (Stages 3/3)
+
+- ✅ **Stage 1**: Observability Layer
+  - Per-agent, per-round observation tracking (`ObservationTimeline`)
+  - Position change detection and convergence metrics
+  - Automatic recording during orchestration
+  - 13/13 tests passing
+
+- ✅ **Stage 2**: Divergence Continuation
+  - Auto-trigger extra discussion rounds on divergent consensus
+  - Minority position analysis and confidence spread tracking
+  - Stalling detection (stops if convergence plateaus)
+  - Opt-in via `ContinuationConfig` (nil = disabled, backward compatible)
+  - 19/19 tests passing
+
+- ✅ **Stage 3**: Per-Agent Enriched Context
+  - Personalized discussion prompts per agent with history and peer analysis
+  - Outlier awareness: agents who diverge from majority get tailored guidance
+  - Template-driven context rendering with adaptive guidance sections
+  - Auto-activates when observation timeline exists
+  - 16/16 tests passing + integration tests
+
+**Milestone 3.5 Total**: 48+ new tests | All enhancements backward-compatible
+
+**Project Total**: 185+ tests passing | Full CLI + Core Enhancements
 
 ### Next Milestone
 
@@ -215,6 +239,9 @@ magi eval "Quick decision" --max-rounds 1
 
 # Use fewer agents for faster response
 magi eval "Simple question" --agents 2
+
+# JSON output with full observability data
+magi eval "Architecture decision" --format json --detail
 ```
 
 ### Configuration Management
@@ -251,13 +278,16 @@ go tool cover -html=coverage.out
 magi/
 ├── pkg/
 │   ├── core/          # Core business logic (pool, orchestrator, models, errors)
-│   ├── providers/     # AI provider adapters (OpenAI, Anthropic)
+│   │   ├── observation.go   # M3.5: Observation data structures
+│   │   ├── observer.go      # M3.5: ObservationRecorder
+│   │   └── divergence.go    # M3.5: DivergenceAnalyzer, DivergenceContinuator
+│   ├── providers/     # AI provider adapters (OpenAI, Anthropic, Gemini)
 │   ├── config/        # Configuration management (TOML + Viper)
 │   ├── logger/        # Structured logging (Zap wrapper)
-│   ├── consensus/     # Consensus detection ✅ (structured, judge, hybrid)
-│   └── discussion/    # Discussion management ✅ (manager, context)
+│   ├── consensus/     # Consensus detection (structured, judge, hybrid)
+│   └── discussion/    # Discussion management (manager, context, enriched_context)
 ├── cmd/
-│   ├── cli/          # CLI application (Milestone 3 - In Progress)
+│   ├── cli/          # CLI application
 │   └── web/          # Web server (Milestone 4 - Planned)
 ├── internal/
 │   ├── cli/          # CLI-specific logic
