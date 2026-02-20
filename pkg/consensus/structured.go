@@ -101,18 +101,77 @@ func (e *StructuredConsensusEngine) DetectConsensus(ctx context.Context, respons
 		}
 	}
 
+	// Phase 7.5: Build divergence analysis for non-consensus results
+	var divergenceAnalysis *core.DivergenceAnalysis
+	if status != core.ConsensusReached {
+		// Build minority positions
+		minorityPositions := make([]core.MinorityPosition, 0)
+		positionGroups := make(map[string]*core.MinorityPosition)
+
+		for i, conclusion := range conclusions {
+			if normalize(conclusion) != majorityConclusion {
+				normalized := normalize(conclusion)
+				if mp, exists := positionGroups[normalized]; exists {
+					mp.AgentNames = append(mp.AgentNames, responses[i].AgentName)
+					if responses[i].StructuredData != nil {
+						mp.Concerns = appendUniqueStrings(mp.Concerns, responses[i].StructuredData.Concerns)
+						mp.Alternatives = appendUniqueStrings(mp.Alternatives, responses[i].StructuredData.Alternatives)
+					}
+				} else {
+					mp := &core.MinorityPosition{
+						Position:   conclusion,
+						AgentNames: []string{responses[i].AgentName},
+					}
+					if responses[i].StructuredData != nil {
+						mp.Concerns = responses[i].StructuredData.Concerns
+						mp.Alternatives = responses[i].StructuredData.Alternatives
+					}
+					positionGroups[normalized] = mp
+				}
+			}
+		}
+		for _, mp := range positionGroups {
+			minorityPositions = append(minorityPositions, *mp)
+		}
+
+		// Calculate confidence spread
+		maxConf, minConf := 0.0, 1.0
+		for _, c := range confidences {
+			if c > maxConf {
+				maxConf = c
+			}
+			if c < minConf {
+				minConf = c
+			}
+		}
+
+		// Extract top 3 suggested focus points from divergent points
+		suggestedFocus := divergentPoints
+		if len(suggestedFocus) > 3 {
+			suggestedFocus = suggestedFocus[:3]
+		}
+
+		divergenceAnalysis = &core.DivergenceAnalysis{
+			MinorityPositions: minorityPositions,
+			AgreementRatio:    agreementRatio,
+			ConfidenceSpread:  maxConf - minConf,
+			SuggestedFocus:    suggestedFocus,
+		}
+	}
+
 	// Phase 8: Generate reasoning explanation
 	reasoning := formatConsensusReasoning(status, agreementRatio, avgConfidence, conclusionToOriginal[majorityConclusion])
 
 	// Phase 9: Return consensus result
 	return &core.ConsensusResult{
-		Status:           status,
-		Confidence:       agreementRatio * avgConfidence,
-		MajorityPosition: conclusionToOriginal[majorityConclusion],
-		AgreementPoints:  agreementPoints,
-		DivergentPoints:  divergentPoints,
-		OutlierAgents:    outliers,
-		Reasoning:        reasoning,
+		Status:             status,
+		Confidence:         agreementRatio * avgConfidence,
+		MajorityPosition:   conclusionToOriginal[majorityConclusion],
+		AgreementPoints:    agreementPoints,
+		DivergentPoints:    divergentPoints,
+		OutlierAgents:      outliers,
+		Reasoning:          reasoning,
+		DivergenceAnalysis: divergenceAnalysis,
 	}, nil
 }
 
@@ -211,6 +270,21 @@ func average(values []float64) float64 {
 	}
 
 	return sum / float64(len(values))
+}
+
+// appendUniqueStrings appends items to dst, skipping duplicates
+func appendUniqueStrings(dst, src []string) []string {
+	existing := make(map[string]bool, len(dst))
+	for _, s := range dst {
+		existing[s] = true
+	}
+	for _, s := range src {
+		if !existing[s] {
+			dst = append(dst, s)
+			existing[s] = true
+		}
+	}
+	return dst
 }
 
 // formatConsensusReasoning generates a human-readable explanation

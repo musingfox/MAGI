@@ -302,6 +302,96 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 		}
 	}
 
+	// Phase 8.5: Divergence continuation - additional rounds when enabled
+	if req.ContinuationConfig != nil && req.ContinuationConfig.EnableDivergenceHandling {
+		if finalConsensus.Status != ConsensusReached {
+			analyzer := NewDivergenceAnalyzer()
+			continuator := NewDivergenceContinuator(req.ContinuationConfig)
+
+			timeout := req.Timeout
+			if timeout == 0 {
+				timeout = 60 * time.Second
+			}
+
+			extraRound := 0
+			for continuator.ShouldContinue(finalConsensus, extraRound) {
+				// Analyze divergence
+				divergenceAnalysis := analyzer.AnalyzeDivergence(finalResponses, finalConsensus)
+				finalConsensus.DivergenceAnalysis = divergenceAnalysis
+
+				// Build focused context
+				focusedContext := BuildFocusedContext(req.Topic, divergenceAnalysis, finalConsensus)
+
+				// Execute another round
+				agentPool := NewAgentPool(req.Agents, o.factory, timeout)
+				newResponses, execErr := agentPool.ExecuteParallel(evalCtx, focusedContext)
+				if execErr != nil {
+					logger.Error("Divergence continuation round failed",
+						zap.String("evaluation_id", evaluationID),
+						zap.Int("extra_round", extraRound+1),
+						zap.Error(execErr),
+					)
+					break
+				}
+
+				validNew := filterValidResponses(newResponses)
+				if len(validNew) < 2 {
+					break
+				}
+
+				// Detect consensus on new responses
+				newConsensus, consErr := consensusEngine.DetectConsensus(evalCtx, validNew)
+				if consErr != nil {
+					logger.Warn("Consensus detection failed in continuation round",
+						zap.Int("extra_round", extraRound+1),
+						zap.Error(consErr),
+					)
+					break
+				}
+
+				// Record observation
+				discussionRounds++
+				recorder.RecordRound(discussionRounds, validNew, newConsensus)
+
+				// Update state
+				finalConsensus = newConsensus
+				finalResponses = validNew
+				extraRound++
+
+				logger.Info("Divergence continuation round completed",
+					zap.String("evaluation_id", evaluationID),
+					zap.Int("extra_round", extraRound),
+					zap.String("consensus_status", string(newConsensus.Status)),
+				)
+
+				// Check if consensus reached
+				if newConsensus.Status == ConsensusReached {
+					logger.Info("Consensus reached after divergence continuation",
+						zap.String("evaluation_id", evaluationID),
+						zap.Int("total_rounds", discussionRounds),
+					)
+
+					recorder.Finalize()
+					totalTime := time.Since(startTime)
+					result := &EvaluationResult{
+						ID:               evaluationID,
+						Topic:            req.Topic,
+						AgentResponses:   finalResponses,
+						ConsensusResult:  finalConsensus,
+						DiscussionRounds: discussionRounds,
+						TotalTime:        totalTime,
+						Status:           StatusConsensus,
+						Timeline:         recorder.GetTimeline(),
+					}
+
+					state.updateResult(result)
+					state.updateStatus(StatusConsensus)
+					return result, nil
+				}
+			}
+		}
+	}
+
 	// Phase 9: Generate clarification questions if no consensus
 	clarificationQuestions := generateClarificationQuestions(finalConsensus.DivergentPoints)
 

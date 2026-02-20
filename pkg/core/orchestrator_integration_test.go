@@ -43,6 +43,40 @@ func (p *structuredMockProvider) ValidateConfig(config map[string]interface{}) e
 func (p *structuredMockProvider) Name() string                                         { return p.name }
 func (p *structuredMockProvider) SupportedModels() []string                           { return []string{"mock-model"} }
 
+// dynamicMockProvider changes behavior based on call count
+type dynamicMockProvider struct {
+	name       string
+	callCount  int
+	responseFn func(call int) (conclusion string, confidence float64, reasoning []string, concerns []string)
+}
+
+func (p *dynamicMockProvider) Complete(ctx context.Context, req providers.CompletionRequest) (*providers.CompletionResponse, error) {
+	p.callCount++
+	conclusion, confidence, reasoning, concerns := p.responseFn(p.callCount)
+
+	structuredData := map[string]interface{}{
+		"conclusion": conclusion,
+		"confidence": confidence,
+		"reasoning":  toInterfaceSlice(reasoning),
+	}
+	if len(concerns) > 0 {
+		structuredData["concerns"] = toInterfaceSlice(concerns)
+	}
+
+	return &providers.CompletionResponse{
+		Text:           conclusion,
+		Model:          "mock-model",
+		TokensUsed:     100,
+		FinishReason:   "stop",
+		ResponseTime:   10 * time.Millisecond,
+		StructuredData: structuredData,
+	}, nil
+}
+
+func (p *dynamicMockProvider) ValidateConfig(config map[string]interface{}) error { return nil }
+func (p *dynamicMockProvider) Name() string                                         { return p.name }
+func (p *dynamicMockProvider) SupportedModels() []string                           { return []string{"mock-model"} }
+
 func toInterfaceSlice(ss []string) []interface{} {
 	result := make([]interface{}, len(ss))
 	for i, s := range ss {
@@ -552,5 +586,184 @@ func TestOrchestratorEvaluate_ObservabilityTimeline(t *testing.T) {
 		assert.Len(t, snapshot.Responses, 3, "Should have 3 responses")
 		assert.NotNil(t, snapshot.ConsensusResult)
 		assert.Equal(t, core.ConsensusReached, snapshot.ConsensusResult.Status)
+	})
+
+	t.Run("divergence_continuation_enabled", func(t *testing.T) {
+		factory := newIntMockFactory()
+
+		// Create agents that start divergent, then converge on retry
+		var callCount int
+		factory.Register("test1", &structuredMockProvider{
+			name:       "test1",
+			conclusion: "Reject", // Will be overridden in Complete
+			confidence: 0.6,
+			reasoning:  []string{"Initial reasoning"},
+		})
+
+		// Override Complete to change behavior on retry
+		agent1 := &dynamicMockProvider{
+			name: "test1",
+			responseFn: func(call int) (string, float64, []string, []string) {
+				callCount++
+				if call > 1 {
+					return "Approve", 0.9, []string{"Converged reasoning"}, []string{}
+				}
+				return "Reject", 0.6, []string{"Initial reasoning"}, []string{"Cost concern"}
+			},
+		}
+		factory.Register("test1", agent1)
+
+		factory.Register("test2", &structuredMockProvider{
+			name:       "test2",
+			conclusion: "Approve",
+			confidence: 0.85,
+			reasoning:  []string{"Good reasoning"},
+		})
+
+		factory.Register("test3", &structuredMockProvider{
+			name:       "test3",
+			conclusion: "Approve",
+			confidence: 0.9,
+			reasoning:  []string{"Strong reasoning"},
+		})
+
+		orchestrator := core.NewDefaultOrchestrator(factory).
+			WithConsensusBuilder(buildTestConsensusEngine)
+
+		req := core.EvaluationRequest{
+			Topic:              "Should we proceed?",
+			ConsensusStrategy:  "structured",
+			ConsensusThreshold: 0.8,
+			ContinuationConfig: &core.ContinuationConfig{
+				EnableDivergenceHandling: true,
+				MaxExtraRounds:           2,
+				MinConvergenceDelta:      0.05,
+			},
+			Agents: []core.AgentConfig{
+				{
+					Name:     "agent-1",
+					Provider: "test1",
+					Model:    "mock-model",
+					ResponseSchema: &providers.ResponseSchema{
+						Type: "object",
+						Properties: map[string]providers.SchemaProperty{
+							"conclusion": {Type: "string"},
+							"confidence": {Type: "number"},
+							"reasoning":  {Type: "array"},
+							"concerns":   {Type: "array"},
+						},
+						Required: []string{"conclusion", "confidence", "reasoning"},
+					},
+				},
+				{
+					Name:     "agent-2",
+					Provider: "test2",
+					Model:    "mock-model",
+					ResponseSchema: &providers.ResponseSchema{
+						Type: "object",
+						Properties: map[string]providers.SchemaProperty{
+							"conclusion": {Type: "string"},
+							"confidence": {Type: "number"},
+							"reasoning":  {Type: "array"},
+						},
+						Required: []string{"conclusion", "confidence", "reasoning"},
+					},
+				},
+				{
+					Name:     "agent-3",
+					Provider: "test3",
+					Model:    "mock-model",
+					ResponseSchema: &providers.ResponseSchema{
+						Type: "object",
+						Properties: map[string]providers.SchemaProperty{
+							"conclusion": {Type: "string"},
+							"confidence": {Type: "number"},
+							"reasoning":  {Type: "array"},
+						},
+						Required: []string{"conclusion", "confidence", "reasoning"},
+					},
+				},
+			},
+		}
+
+		result, err := orchestrator.Evaluate(context.Background(), req)
+
+		require.NoError(t, err)
+		require.NotNil(t, result)
+
+		// Should reach consensus after continuation round
+		assert.Equal(t, core.StatusConsensus, result.Status)
+		assert.Equal(t, core.ConsensusReached, result.ConsensusResult.Status)
+		assert.Equal(t, "Approve", result.ConsensusResult.MajorityPosition)
+
+		// Verify continuation round was executed
+		assert.Greater(t, callCount, 1, "Should have executed at least 2 rounds")
+	})
+
+	t.Run("divergence_continuation_disabled_by_default", func(t *testing.T) {
+		factory := newIntMockFactory()
+
+		factory.Register("test1", &structuredMockProvider{
+			name:       "test1",
+			conclusion: "Reject",
+			confidence: 0.6,
+			reasoning:  []string{"Reason"},
+		})
+
+		factory.Register("test2", &structuredMockProvider{
+			name:       "test2",
+			conclusion: "Approve",
+			confidence: 0.7,
+			reasoning:  []string{"Reason"},
+		})
+
+		orchestrator := core.NewDefaultOrchestrator(factory).
+			WithConsensusBuilder(buildTestConsensusEngine)
+
+		req := core.EvaluationRequest{
+			Topic:              "Should we proceed?",
+			ConsensusStrategy:  "structured",
+			ConsensusThreshold: 0.8,
+			// No ContinuationConfig - should be disabled by default
+			Agents: []core.AgentConfig{
+				{
+					Name:     "agent-1",
+					Provider: "test1",
+					Model:    "mock-model",
+					ResponseSchema: &providers.ResponseSchema{
+						Type: "object",
+						Properties: map[string]providers.SchemaProperty{
+							"conclusion": {Type: "string"},
+							"confidence": {Type: "number"},
+							"reasoning":  {Type: "array"},
+						},
+						Required: []string{"conclusion", "confidence", "reasoning"},
+					},
+				},
+				{
+					Name:     "agent-2",
+					Provider: "test2",
+					Model:    "mock-model",
+					ResponseSchema: &providers.ResponseSchema{
+						Type: "object",
+						Properties: map[string]providers.SchemaProperty{
+							"conclusion": {Type: "string"},
+							"confidence": {Type: "number"},
+							"reasoning":  {Type: "array"},
+						},
+						Required: []string{"conclusion", "confidence", "reasoning"},
+					},
+				},
+			},
+		}
+
+		result, err := orchestrator.Evaluate(context.Background(), req)
+
+		require.NoError(t, err)
+		require.NotNil(t, result)
+
+		// Should NOT reach consensus (divergent)
+		assert.Equal(t, core.StatusDivergent, result.Status)
+		assert.NotEqual(t, core.ConsensusReached, result.ConsensusResult.Status)
 	})
 }

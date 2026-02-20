@@ -20,12 +20,13 @@ type Orchestrator interface {
 
 // EvaluationRequest represents a request for multi-agent evaluation
 type EvaluationRequest struct {
-	Topic               string        `json:"topic"`
-	Agents              []AgentConfig `json:"agents"`
-	ConsensusStrategy   string        `json:"consensus_strategy"` // "structured" or "judge"
-	ConsensusThreshold  float64       `json:"consensus_threshold"`
-	MaxDiscussionRounds int           `json:"max_discussion_rounds"`
-	Timeout             time.Duration `json:"timeout"`
+	Topic               string              `json:"topic"`
+	Agents              []AgentConfig       `json:"agents"`
+	ConsensusStrategy   string              `json:"consensus_strategy"` // "structured" or "judge"
+	ConsensusThreshold  float64             `json:"consensus_threshold"`
+	MaxDiscussionRounds int                 `json:"max_discussion_rounds"`
+	Timeout             time.Duration       `json:"timeout"`
+	ContinuationConfig  *ContinuationConfig `json:"continuation_config,omitempty"`
 }
 
 // AgentConfig defines configuration for a single agent
@@ -104,13 +105,14 @@ type EvaluationStatus struct {
 
 // ConsensusResult represents the result of consensus detection
 type ConsensusResult struct {
-	Status           ConsensusStatus `json:"status"`
-	Confidence       float64         `json:"confidence"` // 0.0 - 1.0
-	MajorityPosition string          `json:"majority_position,omitempty"`
-	AgreementPoints  []string        `json:"agreement_points"`
-	DivergentPoints  []string        `json:"divergent_points"`
-	OutlierAgents    []string        `json:"outlier_agents,omitempty"`
-	Reasoning        string          `json:"reasoning"` // Explanation of consensus decision
+	Status             ConsensusStatus     `json:"status"`
+	Confidence         float64             `json:"confidence"` // 0.0 - 1.0
+	MajorityPosition   string              `json:"majority_position,omitempty"`
+	AgreementPoints    []string            `json:"agreement_points"`
+	DivergentPoints    []string            `json:"divergent_points"`
+	OutlierAgents      []string            `json:"outlier_agents,omitempty"`
+	Reasoning          string              `json:"reasoning"` // Explanation of consensus decision
+	DivergenceAnalysis *DivergenceAnalysis `json:"divergence_analysis,omitempty"`
 }
 
 // ConsensusStatus represents the consensus state
