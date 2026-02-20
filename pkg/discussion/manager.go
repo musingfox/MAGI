@@ -22,10 +22,10 @@ type DiscussionRequest struct {
 
 // DiscussionResult represents the result of a discussion session
 type DiscussionResult struct {
-	Rounds          []DiscussionRound       `json:"rounds"`
-	FinalConsensus  *core.ConsensusResult   `json:"final_consensus"`
-	PositionChanges map[string][]string     `json:"position_changes"` // agent -> [initial, final]
-	TotalRounds     int                     `json:"total_rounds"`
+	Rounds          []DiscussionRound     `json:"rounds"`
+	FinalConsensus  *core.ConsensusResult `json:"final_consensus"`
+	PositionChanges map[string][]string   `json:"position_changes"` // agent -> [initial, final]
+	TotalRounds     int                   `json:"total_rounds"`
 }
 
 // DiscussionRound represents one round of discussion
@@ -82,12 +82,40 @@ func (m *DiscussionManager) FacilitateDiscussion(ctx context.Context, req Discus
 			zap.String("topic", req.Topic),
 		)
 
-		// Phase 2: Build discussion context from previous responses
-		discussionContext := BuildDiscussionContext(currentResponses, req.Topic)
+		// Phase 2: Build discussion context
+		var discussionContext string
+		var contextMap map[string]string
+		usePerAgent := false
 
-		// Phase 3: Re-evaluate with enriched context
+		// Check for timeline in context (injected by orchestrator)
+		if tl, ok := ctx.Value(core.TimelineContextKey).(*core.ObservationTimeline); ok && tl != nil {
+			// Get previous round consensus for context building
+			var prevConsensus *core.ConsensusResult
+			if len(rounds) > 0 {
+				prevConsensus = rounds[len(rounds)-1].Consensus
+			}
+
+			agentNames := make([]string, len(req.Agents))
+			for i, a := range req.Agents {
+				agentNames[i] = a.Name
+			}
+
+			contextMap = BuildEnrichedContextPerAgent(agentNames, currentResponses, req.Topic, tl, prevConsensus)
+			usePerAgent = true
+		} else {
+			discussionContext = BuildDiscussionContext(currentResponses, req.Topic)
+		}
+
+		// Phase 3: Re-evaluate
 		agentPool := core.NewAgentPool(req.Agents, m.factory, defaultTimeout)
-		newResponses, err := agentPool.ExecuteParallel(ctx, discussionContext)
+		var newResponses []core.AgentResponse
+		var err error
+
+		if usePerAgent {
+			newResponses, err = agentPool.ExecuteParallelWithContextMap(ctx, contextMap)
+		} else {
+			newResponses, err = agentPool.ExecuteParallel(ctx, discussionContext)
+		}
 		if err != nil {
 			logger.Error("Discussion round failed",
 				zap.Int("round", roundNum),

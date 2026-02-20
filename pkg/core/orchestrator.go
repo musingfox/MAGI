@@ -12,6 +12,12 @@ import (
 	"go.uber.org/zap"
 )
 
+// contextKey is used for context.Context keys to avoid collisions
+type contextKey string
+
+// TimelineContextKey is the key for injecting ObservationTimeline into context
+const TimelineContextKey contextKey = "magi.timeline"
+
 // ConsensusDetector defines the interface for consensus detection
 // This is defined in core to avoid import cycles (consensus package imports core)
 type ConsensusDetector interface {
@@ -260,7 +266,13 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 			ConsensusEngine:  consensusEngine,
 		}
 
-		discResult, discErr := facilitator.FacilitateDiscussion(evalCtx, discReq)
+		// Inject timeline into context for enriched discussion
+		discCtx := evalCtx
+		if recorder != nil {
+			discCtx = context.WithValue(evalCtx, TimelineContextKey, recorder.GetTimeline())
+		}
+
+		discResult, discErr := facilitator.FacilitateDiscussion(discCtx, discReq)
 		if discErr != nil {
 			logger.Error("Discussion failed",
 				zap.String("evaluation_id", evaluationID),

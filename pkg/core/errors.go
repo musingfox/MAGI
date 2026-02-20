@@ -8,15 +8,16 @@ import (
 // Predefined errors
 var (
 	// Configuration errors
-	ErrInvalidConfig       = errors.New("invalid configuration")
-	ErrInvalidAgentConfig  = errors.New("invalid agent configuration")
-	ErrProviderNotFound    = errors.New("provider not found")
+	ErrInvalidConfig      = errors.New("invalid configuration")
+	ErrInvalidAgentConfig = errors.New("invalid agent configuration")
+	ErrProviderNotFound   = errors.New("provider not found")
 
 	// Execution errors
-	ErrAgentTimeout        = errors.New("agent execution timeout")
-	ErrInsufficientAgents  = errors.New("insufficient valid agent responses")
-	ErrAllAgentsFailed     = errors.New("all agents failed")
-	ErrConsensusTimeout    = errors.New("consensus detection timeout")
+	ErrAgentTimeout       = errors.New("agent execution timeout")
+	ErrInsufficientAgents = errors.New("insufficient valid agent responses")
+	ErrAllAgentsFailed    = errors.New("all agents failed")
+	ErrConsensusTimeout   = errors.New("consensus detection timeout")
+	ErrMissingContext     = errors.New("missing context for agent")
 )
 
 // ProviderError represents a provider-specific error

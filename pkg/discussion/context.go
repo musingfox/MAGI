@@ -34,3 +34,30 @@ func BuildDiscussionContext(responses []core.AgentResponse, originalTopic string
 
 	return sb.String()
 }
+
+// BuildEnrichedContextPerAgent builds personalized context for each agent
+// Returns map[agentName]context. Falls back to uniform context when timeline is nil.
+func BuildEnrichedContextPerAgent(
+	agentNames []string,
+	responses []core.AgentResponse,
+	topic string,
+	timeline *core.ObservationTimeline,
+	consensus *core.ConsensusResult,
+) map[string]string {
+	if timeline == nil {
+		// Fallback to uniform context for backward compat
+		uniformContext := BuildDiscussionContext(responses, topic)
+		result := make(map[string]string, len(agentNames))
+		for _, name := range agentNames {
+			result[name] = uniformContext
+		}
+		return result
+	}
+
+	builder := NewEnrichedContextBuilder()
+	contexts := make(map[string]string, len(agentNames))
+	for _, name := range agentNames {
+		contexts[name] = builder.BuildEnrichedContext(name, topic, timeline, consensus)
+	}
+	return contexts
+}

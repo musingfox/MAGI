@@ -137,6 +137,116 @@ func (p *AgentPool) ExecuteParallel(ctx context.Context, topic string) ([]AgentR
 	return responses, nil
 }
 
+// ExecuteParallelWithContextMap executes agents with per-agent context
+// Each agent receives its own prompt from contextMap[agent.Name]
+func (p *AgentPool) ExecuteParallelWithContextMap(ctx context.Context, contextMap map[string]string) ([]AgentResponse, error) {
+	// Validate all agents have context
+	for _, agent := range p.agents {
+		if _, ok := contextMap[agent.Name]; !ok {
+			return nil, NewAgentError(agent.Name, ErrMissingContext)
+		}
+	}
+
+	// Same structure as ExecuteParallel, but use contextMap[agent.Name] as prompt
+	responseChan := make(chan AgentResponse, len(p.agents))
+	errorChan := make(chan error, len(p.agents))
+
+	for _, agent := range p.agents {
+		go func(agent AgentConfig) {
+			timeout := p.defaultTimeout
+			if timeout == 0 {
+				timeout = 60 * time.Second
+			}
+
+			agentCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+
+			startTime := time.Now()
+
+			provider, err := p.factory.Get(agent.Provider)
+			if err != nil {
+				logger.Error("Provider not found",
+					zap.String("agent_name", agent.Name),
+					zap.String("provider", agent.Provider),
+					zap.Error(err),
+				)
+				errorChan <- NewProviderError(agent.Provider, err)
+				return
+			}
+
+			// KEY DIFFERENCE: use per-agent context
+			prompt := contextMap[agent.Name]
+
+			req := providers.CompletionRequest{
+				Prompt:         prompt,
+				SystemPrompt:   agent.SystemPrompt,
+				Model:          agent.Model,
+				Temperature:    agent.Temperature,
+				MaxTokens:      0,
+				ResponseSchema: agent.ResponseSchema,
+			}
+
+			resp, err := provider.Complete(agentCtx, req)
+			if err != nil {
+				logger.Error("Agent execution failed",
+					zap.String("agent_name", agent.Name),
+					zap.String("provider", agent.Provider),
+					zap.Error(err),
+				)
+				errorChan <- NewAgentError(agent.Name, err)
+				return
+			}
+
+			agentResp := AgentResponse{
+				AgentName:      agent.Name,
+				Provider:       agent.Provider,
+				Model:          agent.Model,
+				ResponseText:   resp.Text,
+				Timestamp:      time.Now(),
+				ExecutionTime:  time.Since(startTime),
+				TokensUsed:     resp.TokensUsed,
+				StructuredData: convertToAgentStructuredResponse(resp.StructuredData),
+			}
+
+			logger.Info("Agent completed successfully",
+				zap.String("agent_name", agent.Name),
+				zap.Duration("execution_time", agentResp.ExecutionTime),
+				zap.Int("tokens_used", agentResp.TokensUsed),
+			)
+
+			responseChan <- agentResp
+		}(agent)
+	}
+
+	// Collect responses (same as ExecuteParallel)
+	responses := []AgentResponse{}
+	errors := []error{}
+
+	for i := 0; i < len(p.agents); i++ {
+		select {
+		case resp := <-responseChan:
+			responses = append(responses, resp)
+		case err := <-errorChan:
+			errors = append(errors, err)
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	if len(responses) == 0 {
+		return nil, ErrAllAgentsFailed
+	}
+
+	if len(errors) > 0 {
+		logger.Warn("Some agents failed (context map execution)",
+			zap.Int("failed_count", len(errors)),
+			zap.Int("success_count", len(responses)),
+		)
+	}
+
+	return responses, nil
+}
+
 // convertToAgentStructuredResponse converts provider structured data to AgentStructuredResponse
 func convertToAgentStructuredResponse(data interface{}) *AgentStructuredResponse {
 	if data == nil {
