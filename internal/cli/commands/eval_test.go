@@ -78,6 +78,15 @@ openai_api_key = "test-key"
 		assert.NotNil(t, topicFlag)
 	})
 
+	t.Run("detail flag is available", func(t *testing.T) {
+		cmd := NewEvalCmd()
+
+		detailFlag := cmd.Flags().Lookup("detail")
+		assert.NotNil(t, detailFlag)
+		assert.Equal(t, "false", detailFlag.DefValue)
+		assert.Equal(t, "d", detailFlag.Shorthand)
+	})
+
 	t.Run("error when config file missing", func(t *testing.T) {
 		// Reset viper for clean state
 		viper.Reset()

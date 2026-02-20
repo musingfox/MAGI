@@ -8,11 +8,13 @@ import (
 )
 
 // MarkdownFormatter formats evaluation results as Markdown
-type MarkdownFormatter struct{}
+type MarkdownFormatter struct {
+	detail bool
+}
 
 // NewMarkdownFormatter creates a new Markdown formatter
-func NewMarkdownFormatter() *MarkdownFormatter {
-	return &MarkdownFormatter{}
+func NewMarkdownFormatter(detail bool) *MarkdownFormatter {
+	return &MarkdownFormatter{detail: detail}
 }
 
 // Format formats the evaluation result as Markdown
@@ -36,9 +38,18 @@ func (f *MarkdownFormatter) Format(result *core.EvaluationResult) (string, error
 	// Consensus result
 	if result.ConsensusResult != nil {
 		output.WriteString("## Consensus\n\n")
-		output.WriteString(fmt.Sprintf("**Status**: %s\n\n", result.ConsensusResult.Status))
-		output.WriteString(fmt.Sprintf("**Confidence**: %.2f\n\n", result.ConsensusResult.Confidence))
-		output.WriteString(fmt.Sprintf("**Position**: %s\n\n", result.ConsensusResult.MajorityPosition))
+
+		// Prominent consensus summary
+		statusEmoji := f.getStatusEmoji(result.ConsensusResult.Status)
+		output.WriteString(fmt.Sprintf("%s **%s**\n\n", statusEmoji, result.ConsensusResult.MajorityPosition))
+
+		output.WriteString(fmt.Sprintf("- **Status**: %s\n", result.ConsensusResult.Status))
+		output.WriteString(fmt.Sprintf("- **Confidence**: %.0f%%\n\n", result.ConsensusResult.Confidence*100))
+
+		if result.ConsensusResult.Reasoning != "" {
+			output.WriteString("### Reasoning\n\n")
+			output.WriteString(result.ConsensusResult.Reasoning + "\n\n")
+		}
 
 		if len(result.ConsensusResult.AgreementPoints) > 0 {
 			output.WriteString("### Agreement Points\n\n")
@@ -55,10 +66,15 @@ func (f *MarkdownFormatter) Format(result *core.EvaluationResult) (string, error
 			}
 			output.WriteString("\n")
 		}
+	}
 
-		if result.ConsensusResult.Reasoning != "" {
-			output.WriteString("### Reasoning\n\n")
-			output.WriteString(result.ConsensusResult.Reasoning + "\n\n")
+	// Agent Conclusions (if structured data available)
+	if f.hasStructuredData(result.AgentResponses) {
+		output.WriteString("## Agent Conclusions\n\n")
+		for _, resp := range result.AgentResponses {
+			if resp.StructuredData != nil {
+				f.writeAgentConclusion(&output, &resp)
+			}
 		}
 	}
 
@@ -76,7 +92,11 @@ func (f *MarkdownFormatter) Format(result *core.EvaluationResult) (string, error
 				output.WriteString(fmt.Sprintf("**Error**: %s\n\n", resp.Error))
 			} else {
 				output.WriteString("**Response**:\n\n")
-				output.WriteString(fmt.Sprintf("> %s\n\n", resp.ResponseText))
+				responseText := resp.ResponseText
+				if !f.detail && len(responseText) > 500 {
+					responseText = responseText[:500] + "...\n\n_(Response truncated. Use `--detail` to see full content)_"
+				}
+				output.WriteString(fmt.Sprintf("> %s\n\n", responseText))
 			}
 		}
 	}
@@ -97,4 +117,54 @@ func (f *MarkdownFormatter) Format(result *core.EvaluationResult) (string, error
 	}
 
 	return output.String(), nil
+}
+
+func (f *MarkdownFormatter) writeAgentConclusion(out *strings.Builder, resp *core.AgentResponse) {
+	data := resp.StructuredData
+	out.WriteString(fmt.Sprintf("**%s**: %s _(confidence: %.0f%%)_\n\n",
+		resp.AgentName, data.Conclusion, data.Confidence*100))
+
+	if f.detail {
+		if len(data.Reasoning) > 0 {
+			out.WriteString("- **Reasoning**:\n")
+			for _, r := range data.Reasoning {
+				out.WriteString(fmt.Sprintf("  - %s\n", r))
+			}
+		}
+		if len(data.Concerns) > 0 {
+			out.WriteString("- **Concerns**:\n")
+			for _, c := range data.Concerns {
+				out.WriteString(fmt.Sprintf("  - %s\n", c))
+			}
+		}
+		if len(data.Alternatives) > 0 {
+			out.WriteString("- **Alternatives**:\n")
+			for _, a := range data.Alternatives {
+				out.WriteString(fmt.Sprintf("  - %s\n", a))
+			}
+		}
+		out.WriteString("\n")
+	}
+}
+
+func (f *MarkdownFormatter) hasStructuredData(responses []core.AgentResponse) bool {
+	for _, resp := range responses {
+		if resp.StructuredData != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *MarkdownFormatter) getStatusEmoji(status core.ConsensusStatus) string {
+	switch status {
+	case core.ConsensusReached:
+		return "✅"
+	case core.Divergent:
+		return "❌"
+	case core.PartialConsensus:
+		return "⚠️"
+	default:
+		return "ℹ️"
+	}
 }

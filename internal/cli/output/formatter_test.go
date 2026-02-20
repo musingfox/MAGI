@@ -49,9 +49,26 @@ func createTestResult() *core.EvaluationResult {
 	}
 }
 
+func createTestResultWithStructuredData() *core.EvaluationResult {
+	result := createTestResult()
+	result.AgentResponses[0].StructuredData = &core.AgentStructuredResponse{
+		Conclusion: "Adopt microservices for better scalability",
+		Confidence: 0.8,
+		Reasoning:  []string{"Enables horizontal scaling", "Improves team autonomy"},
+		Concerns:   []string{"Operational overhead"},
+	}
+	result.AgentResponses[1].StructuredData = &core.AgentStructuredResponse{
+		Conclusion: "Adopt with caution",
+		Confidence: 0.7,
+		Reasoning:  []string{"Complex to manage", "Requires mature DevOps"},
+		Concerns:   []string{"Learning curve", "Debugging difficulty"},
+	}
+	return result
+}
+
 func TestTextFormatter(t *testing.T) {
 	t.Run("formats basic result", func(t *testing.T) {
-		formatter := NewTextFormatter(false)
+		formatter := NewTextFormatter(false, false)
 		result := createTestResult()
 
 		output, err := formatter.Format(result)
@@ -64,7 +81,7 @@ func TestTextFormatter(t *testing.T) {
 	})
 
 	t.Run("handles nil consensus result", func(t *testing.T) {
-		formatter := NewTextFormatter(false)
+		formatter := NewTextFormatter(false, false)
 		result := createTestResult()
 		result.ConsensusResult = nil
 
@@ -74,13 +91,80 @@ func TestTextFormatter(t *testing.T) {
 	})
 
 	t.Run("colored output when enabled", func(t *testing.T) {
-		formatter := NewTextFormatter(true)
+		formatter := NewTextFormatter(true, false)
 		result := createTestResult()
 
 		output, err := formatter.Format(result)
 		require.NoError(t, err)
 		// Colored output should have ANSI escape codes
 		assert.NotEmpty(t, output)
+	})
+
+	t.Run("shows consensus summary prominently", func(t *testing.T) {
+		formatter := NewTextFormatter(false, false)
+		result := createTestResult()
+
+		output, err := formatter.Format(result)
+		require.NoError(t, err)
+
+		// Should have a clear consensus summary section
+		assert.Contains(t, output, "Consensus Summary")
+		assert.Contains(t, output, result.ConsensusResult.MajorityPosition)
+		assert.Contains(t, output, result.ConsensusResult.Reasoning)
+	})
+
+	t.Run("shows agent conclusions when structured data available", func(t *testing.T) {
+		formatter := NewTextFormatter(false, false)
+		result := createTestResultWithStructuredData()
+
+		output, err := formatter.Format(result)
+		require.NoError(t, err)
+
+		// Should show each agent's conclusion
+		assert.Contains(t, output, "Agent Conclusions")
+		assert.Contains(t, output, result.AgentResponses[0].StructuredData.Conclusion)
+		assert.Contains(t, output, result.AgentResponses[1].StructuredData.Conclusion)
+	})
+
+	t.Run("truncates long responses by default", func(t *testing.T) {
+		formatter := NewTextFormatter(false, false)
+		result := createTestResult()
+		longText := strings.Repeat("This is a very long response. ", 50)
+		result.AgentResponses[0].ResponseText = longText
+
+		output, err := formatter.Format(result)
+		require.NoError(t, err)
+
+		// Should be truncated
+		assert.NotContains(t, output, longText)
+		assert.Contains(t, output, "...")
+	})
+
+	t.Run("shows full responses in detail mode", func(t *testing.T) {
+		formatter := NewTextFormatter(false, true)
+		result := createTestResult()
+		longText := strings.Repeat("This is a very long response. ", 50)
+		result.AgentResponses[0].ResponseText = longText
+
+		output, err := formatter.Format(result)
+		require.NoError(t, err)
+
+		// Should show full text in detail mode
+		assert.Contains(t, output, longText)
+	})
+
+	t.Run("detail mode shows structured data details", func(t *testing.T) {
+		formatter := NewTextFormatter(false, true)
+		result := createTestResultWithStructuredData()
+
+		output, err := formatter.Format(result)
+		require.NoError(t, err)
+
+		// Should show reasoning and concerns in detail mode
+		assert.Contains(t, output, "Reasoning:")
+		assert.Contains(t, output, "Enables horizontal scaling")
+		assert.Contains(t, output, "Concerns:")
+		assert.Contains(t, output, "Operational overhead")
 	})
 }
 
@@ -128,7 +212,7 @@ func TestJSONFormatter(t *testing.T) {
 
 func TestMarkdownFormatter(t *testing.T) {
 	t.Run("produces valid markdown", func(t *testing.T) {
-		formatter := NewMarkdownFormatter()
+		formatter := NewMarkdownFormatter(false)
 		result := createTestResult()
 
 		output, err := formatter.Format(result)
@@ -141,7 +225,7 @@ func TestMarkdownFormatter(t *testing.T) {
 	})
 
 	t.Run("includes agent responses", func(t *testing.T) {
-		formatter := NewMarkdownFormatter()
+		formatter := NewMarkdownFormatter(false)
 		result := createTestResult()
 
 		output, err := formatter.Format(result)
@@ -153,7 +237,7 @@ func TestMarkdownFormatter(t *testing.T) {
 	})
 
 	t.Run("handles nil consensus result", func(t *testing.T) {
-		formatter := NewMarkdownFormatter()
+		formatter := NewMarkdownFormatter(false)
 		result := createTestResult()
 		result.ConsensusResult = nil
 
@@ -161,11 +245,24 @@ func TestMarkdownFormatter(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, output, result.Topic)
 	})
+
+	t.Run("detail mode shows full content", func(t *testing.T) {
+		formatter := NewMarkdownFormatter(true)
+		result := createTestResult()
+		longText := strings.Repeat("This is a very long response. ", 50)
+		result.AgentResponses[0].ResponseText = longText
+
+		output, err := formatter.Format(result)
+		require.NoError(t, err)
+
+		// Should show full text in detail mode
+		assert.Contains(t, output, longText)
+	})
 }
 
 func TestFormatterFactory(t *testing.T) {
 	t.Run("creates text formatter", func(t *testing.T) {
-		formatter, err := NewFormatter("text", false)
+		formatter, err := NewFormatter("text", false, false)
 		require.NoError(t, err)
 		assert.NotNil(t, formatter)
 
@@ -176,7 +273,7 @@ func TestFormatterFactory(t *testing.T) {
 	})
 
 	t.Run("creates json formatter", func(t *testing.T) {
-		formatter, err := NewFormatter("json", false)
+		formatter, err := NewFormatter("json", false, false)
 		require.NoError(t, err)
 		assert.NotNil(t, formatter)
 
@@ -191,7 +288,7 @@ func TestFormatterFactory(t *testing.T) {
 	})
 
 	t.Run("creates markdown formatter", func(t *testing.T) {
-		formatter, err := NewFormatter("markdown", false)
+		formatter, err := NewFormatter("markdown", false, false)
 		require.NoError(t, err)
 		assert.NotNil(t, formatter)
 
@@ -202,8 +299,14 @@ func TestFormatterFactory(t *testing.T) {
 	})
 
 	t.Run("errors on invalid format", func(t *testing.T) {
-		_, err := NewFormatter("invalid", false)
+		_, err := NewFormatter("invalid", false, false)
 		assert.Error(t, err)
+	})
+
+	t.Run("creates formatter with detail mode", func(t *testing.T) {
+		formatter, err := NewFormatter("text", false, true)
+		require.NoError(t, err)
+		assert.NotNil(t, formatter)
 	})
 }
 
@@ -218,9 +321,9 @@ func TestFormatterEdgeCases(t *testing.T) {
 		}
 
 		formatters := []Formatter{
-			NewTextFormatter(false),
+			NewTextFormatter(false, false),
 			NewJSONFormatter(false),
-			NewMarkdownFormatter(),
+			NewMarkdownFormatter(false),
 		}
 
 		for _, formatter := range formatters {
@@ -234,7 +337,7 @@ func TestFormatterEdgeCases(t *testing.T) {
 		result := createTestResult()
 		result.DiscussionRounds = 3
 
-		formatter := NewTextFormatter(false)
+		formatter := NewTextFormatter(false, false)
 		output, err := formatter.Format(result)
 		require.NoError(t, err)
 		assert.Contains(t, output, "3")
@@ -245,7 +348,7 @@ func TestFormatterEdgeCases(t *testing.T) {
 		result.ClarificationNeeded = true
 		result.ClarificationQuestions = []string{"Question 1?", "Question 2?"}
 
-		formatter := NewTextFormatter(false)
+		formatter := NewTextFormatter(false, false)
 		output, err := formatter.Format(result)
 		require.NoError(t, err)
 		assert.Contains(t, strings.ToLower(output), "clarification")

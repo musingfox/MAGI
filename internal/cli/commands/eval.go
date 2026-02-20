@@ -22,6 +22,7 @@ var (
 	evalConsensusThreshold float64
 	evalMaxRounds          int
 	evalTimeout            time.Duration
+	evalDetail             bool
 )
 
 // NewEvalCmd creates the eval command
@@ -44,6 +45,7 @@ with command-line flags.`,
 	cmd.Flags().Float64VarP(&evalConsensusThreshold, "consensus-threshold", "", 0.85, "consensus threshold (0.0-1.0)")
 	cmd.Flags().IntVarP(&evalMaxRounds, "max-rounds", "r", 3, "maximum discussion rounds")
 	cmd.Flags().DurationVar(&evalTimeout, "timeout", 60*time.Second, "timeout per agent")
+	cmd.Flags().BoolVarP(&evalDetail, "detail", "d", false, "show detailed output including full agent responses")
 
 	return cmd
 }
@@ -120,8 +122,8 @@ func runEval(cmd *cobra.Command, args []string) error {
 	formatType := viper.GetString("format")
 	noColor := viper.GetBool("no-color")
 
-	// Create formatter
-	formatter, err := output.NewFormatter(formatType, !noColor)
+	// Create formatter with detail flag
+	formatter, err := output.NewFormatter(formatType, !noColor, evalDetail)
 	if err != nil {
 		return fmt.Errorf("failed to create formatter: %w", err)
 	}
