@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -49,9 +50,32 @@ type ResponseSchema struct {
 	Required   []string                  `json:"required"`
 }
 
+// ExtractJSON strips markdown code fences and extracts raw JSON from text.
+// LLMs often wrap JSON responses in ```json...``` blocks.
+func ExtractJSON(text string) string {
+	trimmed := strings.TrimSpace(text)
+
+	// Strip ```json ... ``` or ``` ... ```
+	if strings.HasPrefix(trimmed, "```") {
+		// Remove opening fence (with optional language tag)
+		idx := strings.Index(trimmed, "\n")
+		if idx != -1 {
+			trimmed = trimmed[idx+1:]
+		}
+		// Remove closing fence
+		if last := strings.LastIndex(trimmed, "```"); last != -1 {
+			trimmed = trimmed[:last]
+		}
+		return strings.TrimSpace(trimmed)
+	}
+
+	return trimmed
+}
+
 // SchemaProperty defines a property in the response schema
 type SchemaProperty struct {
-	Type        string   `json:"type"`
-	Description string   `json:"description,omitempty"`
-	Enum        []string `json:"enum,omitempty"`
+	Type        string          `json:"type"`
+	Description string          `json:"description,omitempty"`
+	Enum        []string        `json:"enum,omitempty"`
+	Items       *SchemaProperty `json:"items,omitempty"` // Required for array types
 }

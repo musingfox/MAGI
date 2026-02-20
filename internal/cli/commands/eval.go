@@ -12,6 +12,7 @@ import (
 	"magi/pkg/config"
 	"magi/pkg/consensus"
 	"magi/pkg/core"
+	"magi/pkg/discussion"
 	"magi/pkg/logger"
 	"magi/pkg/providers"
 )
@@ -100,9 +101,10 @@ func runEval(cmd *cobra.Command, args []string) error {
 		return consensus.NewStructuredConsensusEngine(threshold)
 	}
 
-	// Create orchestrator with consensus builder
+	// Create orchestrator with consensus builder and discussion factory
 	orchestrator := core.NewDefaultOrchestrator(factory).
-		WithConsensusBuilder(consensusBuilder)
+		WithConsensusBuilder(consensusBuilder).
+		WithDiscussionFactory(buildDiscussionFacilitator)
 
 	// Execute evaluation
 	logger.Info("Executing evaluation with agents", zap.Int("count", len(req.Agents)))
@@ -151,12 +153,13 @@ func buildEvaluationRequest(cfg *config.Config, topic string, timeout time.Durat
 	for i := 0; i < len(cfg.Agents) && i < maxAgents; i++ {
 		agent := cfg.Agents[i]
 		agents = append(agents, core.AgentConfig{
-			Name:         agent.Name,
-			Provider:     agent.Provider,
-			Model:        agent.Model,
-			SystemPrompt: agent.SystemPrompt,
-			Temperature:  agent.Temperature,
-			Extra:        make(map[string]interface{}),
+			Name:           agent.Name,
+			Provider:       agent.Provider,
+			Model:          agent.Model,
+			SystemPrompt:   agent.SystemPrompt,
+			Temperature:    agent.Temperature,
+			ResponseSchema: providers.StructuredConsensusSchema,
+			Extra:          make(map[string]interface{}),
 		})
 	}
 
@@ -181,6 +184,57 @@ func contains(slice []string, item string) bool {
 		}
 	}
 	return false
+}
+
+// discussionFacilitatorAdapter wraps discussion.DiscussionManager to satisfy core.DiscussionFacilitator
+type discussionFacilitatorAdapter struct {
+	manager *discussion.DiscussionManager
+}
+
+func (d *discussionFacilitatorAdapter) FacilitateDiscussion(ctx context.Context, req core.DiscussionFacilitatorRequest) (*core.DiscussionFacilitatorResult, error) {
+	discReq := discussion.DiscussionRequest{
+		Topic:            req.Topic,
+		Agents:           req.Agents,
+		InitialResponses: req.InitialResponses,
+		MaxRounds:        req.MaxRounds,
+		ConsensusEngine:  &coreDetectorBridge{detector: req.ConsensusEngine},
+	}
+
+	result, err := d.manager.FacilitateDiscussion(ctx, discReq)
+	if err != nil {
+		return nil, err
+	}
+
+	var lastResponses []core.AgentResponse
+	if len(result.Rounds) > 0 {
+		lastResponses = result.Rounds[len(result.Rounds)-1].Responses
+	}
+
+	return &core.DiscussionFacilitatorResult{
+		FinalConsensus: result.FinalConsensus,
+		TotalRounds:    result.TotalRounds,
+		LastResponses:  lastResponses,
+	}, nil
+}
+
+// coreDetectorBridge adapts core.ConsensusDetector to consensus.Engine interface
+type coreDetectorBridge struct {
+	detector core.ConsensusDetector
+}
+
+func (c *coreDetectorBridge) DetectConsensus(ctx context.Context, responses []core.AgentResponse) (*core.ConsensusResult, error) {
+	return c.detector.DetectConsensus(ctx, responses)
+}
+
+func (c *coreDetectorBridge) Strategy() string {
+	return c.detector.Strategy()
+}
+
+// buildDiscussionFacilitator creates a discussion facilitator from a provider factory
+func buildDiscussionFacilitator(factory core.ProviderFactory) core.DiscussionFacilitator {
+	return &discussionFacilitatorAdapter{
+		manager: discussion.NewDiscussionManager(factory),
+	}
 }
 
 // registerProviders registers all configured providers

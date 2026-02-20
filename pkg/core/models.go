@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"magi/pkg/providers"
 	"time"
 )
 
@@ -29,12 +30,13 @@ type EvaluationRequest struct {
 
 // AgentConfig defines configuration for a single agent
 type AgentConfig struct {
-	Name         string                 `json:"name"`
-	Provider     string                 `json:"provider"` // "openai", "anthropic", etc.
-	Model        string                 `json:"model"`
-	SystemPrompt string                 `json:"system_prompt"`
-	Temperature  float64                `json:"temperature"`
-	Extra        map[string]interface{} `json:"extra,omitempty"`
+	Name           string                    `json:"name"`
+	Provider       string                    `json:"provider"` // "openai", "anthropic", etc.
+	Model          string                    `json:"model"`
+	SystemPrompt   string                    `json:"system_prompt"`
+	Temperature    float64                   `json:"temperature"`
+	ResponseSchema *providers.ResponseSchema `json:"response_schema,omitempty"`
+	Extra          map[string]interface{}    `json:"extra,omitempty"`
 }
 
 // EvaluationResult represents the final result of an evaluation

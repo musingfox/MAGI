@@ -34,6 +34,21 @@ func (f *MockProviderFactory) Get(name string) (providers.Provider, error) {
 	return provider, nil
 }
 
+// SpyProvider records requests for verification
+type SpyProvider struct {
+	name             string
+	response         *providers.CompletionResponse
+	ReceivedRequests []providers.CompletionRequest
+}
+
+func (s *SpyProvider) Complete(ctx context.Context, req providers.CompletionRequest) (*providers.CompletionResponse, error) {
+	s.ReceivedRequests = append(s.ReceivedRequests, req)
+	return s.response, nil
+}
+func (s *SpyProvider) ValidateConfig(config map[string]interface{}) error { return nil }
+func (s *SpyProvider) Name() string                                       { return s.name }
+func (s *SpyProvider) SupportedModels() []string                          { return []string{"spy-model"} }
+
 // MockProvider for testing
 type MockProvider struct {
 	name            string
@@ -294,6 +309,85 @@ func TestAgentPoolExecuteParallel(t *testing.T) {
 		assert.Len(t, responses, 1)
 		assert.NotNil(t, responses[0].StructuredData)
 	})
+}
+
+func TestAgentPool_PassesResponseSchemaToProvider(t *testing.T) {
+	schema := &providers.ResponseSchema{
+		Type:     "object",
+		Required: []string{"conclusion", "confidence"},
+		Properties: map[string]providers.SchemaProperty{
+			"conclusion": {Type: "string"},
+			"confidence": {Type: "number"},
+		},
+	}
+
+	spy := &SpyProvider{
+		name: "spy",
+		response: &providers.CompletionResponse{
+			Text:       `{"conclusion":"test","confidence":0.9}`,
+			Model:      "spy-model",
+			TokensUsed: 10,
+			StructuredData: map[string]interface{}{
+				"conclusion": "test",
+				"confidence": 0.9,
+			},
+		},
+	}
+
+	factory := NewMockProviderFactory()
+	factory.Register("spy", spy)
+
+	agents := []AgentConfig{
+		{
+			Name:           "agent1",
+			Provider:       "spy",
+			Model:          "spy-model",
+			SystemPrompt:   "Test prompt",
+			ResponseSchema: schema,
+		},
+	}
+
+	pool := NewAgentPool(agents, factory, 10*time.Second)
+	_, err := pool.ExecuteParallel(context.Background(), "Test topic")
+
+	require.NoError(t, err)
+	require.Len(t, spy.ReceivedRequests, 1)
+
+	// Verify the provider received the ResponseSchema
+	assert.NotNil(t, spy.ReceivedRequests[0].ResponseSchema, "ResponseSchema must be passed to provider")
+	assert.Equal(t, "object", spy.ReceivedRequests[0].ResponseSchema.Type)
+	assert.Contains(t, spy.ReceivedRequests[0].ResponseSchema.Required, "conclusion")
+}
+
+func TestAgentPool_NilSchemaPassedThrough(t *testing.T) {
+	spy := &SpyProvider{
+		name: "spy",
+		response: &providers.CompletionResponse{
+			Text:       "plain text",
+			Model:      "spy-model",
+			TokensUsed: 10,
+		},
+	}
+
+	factory := NewMockProviderFactory()
+	factory.Register("spy", spy)
+
+	agents := []AgentConfig{
+		{
+			Name:           "agent1",
+			Provider:       "spy",
+			Model:          "spy-model",
+			ResponseSchema: nil, // No schema
+		},
+	}
+
+	pool := NewAgentPool(agents, factory, 10*time.Second)
+	responses, err := pool.ExecuteParallel(context.Background(), "Test topic")
+
+	require.NoError(t, err)
+	require.Len(t, spy.ReceivedRequests, 1)
+	assert.Nil(t, spy.ReceivedRequests[0].ResponseSchema)
+	assert.Nil(t, responses[0].StructuredData)
 }
 
 func TestAgentPoolConcurrency(t *testing.T) {

@@ -189,8 +189,9 @@ func (p *AnthropicProvider) buildResponse(apiResp anthropicResponse, schema *Res
 
 	// Parse structured data if schema was provided
 	if schema != nil && content.Text != "" {
+		cleaned := ExtractJSON(content.Text)
 		var structuredData interface{}
-		if err := json.Unmarshal([]byte(content.Text), &structuredData); err != nil {
+		if err := json.Unmarshal([]byte(cleaned), &structuredData); err != nil {
 			return nil, fmt.Errorf("failed to parse structured response: %w", err)
 		}
 		resp.StructuredData = structuredData

@@ -189,8 +189,9 @@ func (p *GeminiProvider) buildResponse(apiResp geminiResponse, model string, sch
 
 	// Parse structured data if schema was provided
 	if schema != nil && text != "" {
+		cleaned := ExtractJSON(text)
 		var structuredData interface{}
-		if err := json.Unmarshal([]byte(text), &structuredData); err != nil {
+		if err := json.Unmarshal([]byte(cleaned), &structuredData); err != nil {
 			return nil, fmt.Errorf("failed to parse structured response: %w", err)
 		}
 		resp.StructuredData = structuredData

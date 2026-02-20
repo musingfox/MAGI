@@ -97,6 +97,52 @@ func TestCompletionResponse(t *testing.T) {
 	})
 }
 
+func TestExtractJSON(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name:     "plain JSON",
+			input:    `{"conclusion":"test","confidence":0.9}`,
+			expected: `{"conclusion":"test","confidence":0.9}`,
+		},
+		{
+			name:     "json code fence",
+			input:    "```json\n{\"conclusion\":\"test\"}\n```",
+			expected: `{"conclusion":"test"}`,
+		},
+		{
+			name:     "plain code fence",
+			input:    "```\n{\"key\":\"value\"}\n```",
+			expected: `{"key":"value"}`,
+		},
+		{
+			name:     "with leading/trailing whitespace",
+			input:    "  ```json\n{\"a\":1}\n```  ",
+			expected: `{"a":1}`,
+		},
+		{
+			name:     "multiline JSON in fence",
+			input:    "```json\n{\n  \"conclusion\": \"walk\",\n  \"confidence\": 0.95\n}\n```",
+			expected: "{\n  \"conclusion\": \"walk\",\n  \"confidence\": 0.95\n}",
+		},
+		{
+			name:     "no fences needed",
+			input:    `  {"already":"json"}  `,
+			expected: `{"already":"json"}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := ExtractJSON(tt.input)
+			assert.Equal(t, tt.expected, result)
+		})
+	}
+}
+
 func TestResponseSchema(t *testing.T) {
 	t.Run("complete response schema", func(t *testing.T) {
 		schema := ResponseSchema{

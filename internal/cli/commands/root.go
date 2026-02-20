@@ -121,10 +121,12 @@ func initLogger() error {
 		level = zapcore.InfoLevel
 	}
 
-	// Create logger config
+	// Create logger config — output to stderr so it doesn't mix with formatted results
 	config := zap.NewProductionConfig()
 	config.Level = zap.NewAtomicLevelAt(level)
 	config.Encoding = "console"
+	config.OutputPaths = []string{"stderr"}
+	config.ErrorOutputPaths = []string{"stderr"}
 	config.EncoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
 	config.EncoderConfig.EncodeLevel = zapcore.CapitalColorLevelEncoder
 

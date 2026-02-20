@@ -191,8 +191,9 @@ func (p *OpenAIProvider) buildResponse(apiResp openAIResponse, schema *ResponseS
 
 	// Parse structured data if schema was provided
 	if schema != nil && choice.Message.Content != "" {
+		cleaned := ExtractJSON(choice.Message.Content)
 		var structuredData interface{}
-		if err := json.Unmarshal([]byte(choice.Message.Content), &structuredData); err != nil {
+		if err := json.Unmarshal([]byte(cleaned), &structuredData); err != nil {
 			return nil, fmt.Errorf("failed to parse structured response: %w", err)
 		}
 		resp.StructuredData = structuredData

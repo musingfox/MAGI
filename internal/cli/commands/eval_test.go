@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"magi/pkg/config"
+	"magi/pkg/core"
+	"magi/pkg/providers"
 )
 
 func TestEvalCommand(t *testing.T) {
@@ -129,52 +132,107 @@ openai_api_key = "test-key"
 
 func TestEvalCommandExecution(t *testing.T) {
 	t.Run("builds evaluation request correctly", func(t *testing.T) {
-		// Create temporary config with valid structure
-		tmpDir := t.TempDir()
-		configPath := filepath.Join(tmpDir, "config.toml")
+		cfg := &config.Config{
+			Agents: []config.AgentConfig{
+				{
+					Name:         "agent1",
+					Provider:     "openai",
+					Model:        "gpt-4",
+					SystemPrompt: "Test prompt",
+					Temperature:  0.5,
+				},
+			},
+			Consensus: config.ConsensusConfig{
+				Strategy:  "structured",
+				Threshold: 0.85,
+			},
+		}
 
-		configContent := `
-[general]
-version = "1.0"
+		req, err := buildEvaluationRequest(cfg, "Test topic", 60*time.Second)
 
-[[agents]]
-name = "agent1"
-provider = "openai"
-model = "gpt-4"
-system_prompt = "Test prompt"
-temperature = 0.5
-
-[consensus]
-strategy = "structured"
-threshold = 0.85
-max_discussion_rounds = 2
-
-[providers]
-openai_api_key = "test-key"
-`
-		err := os.WriteFile(configPath, []byte(configContent), 0644)
 		require.NoError(t, err)
+		assert.Equal(t, "Test topic", req.Topic)
+		assert.Len(t, req.Agents, 1)
+		assert.Equal(t, "agent1", req.Agents[0].Name)
+	})
 
-		// Load config manually
-		viper.Reset()
-		viper.SetConfigFile(configPath)
-		err = viper.ReadInConfig()
+	t.Run("includes ResponseSchema for structured consensus", func(t *testing.T) {
+		cfg := &config.Config{
+			Agents: []config.AgentConfig{
+				{
+					Name:     "agent1",
+					Provider: "openai",
+					Model:    "gpt-4",
+				},
+				{
+					Name:     "agent2",
+					Provider: "anthropic",
+					Model:    "claude-3",
+				},
+			},
+		}
+
+		req, err := buildEvaluationRequest(cfg, "Test topic", 30*time.Second)
+
 		require.NoError(t, err)
+		require.Len(t, req.Agents, 2)
 
-		// Load config from viper
-		cfg, err := config.LoadConfigFromViper(viper.GetViper())
-		require.NoError(t, err)
-
-		// Test buildEvaluationRequest helper
-		topic := "Test topic"
-		timeout := 60 * time.Second
-
-		req, err := buildEvaluationRequest(cfg, topic, timeout)
-
-		// Should work if config is loaded
-		if err == nil {
-			assert.Equal(t, topic, req.Topic)
-			assert.Greater(t, len(req.Agents), 0)
+		// Every agent must have ResponseSchema set
+		for _, agent := range req.Agents {
+			assert.NotNil(t, agent.ResponseSchema, "agent %s must have ResponseSchema", agent.Name)
+			assert.Equal(t, "object", agent.ResponseSchema.Type)
+			assert.Contains(t, agent.ResponseSchema.Required, "conclusion")
+			assert.Contains(t, agent.ResponseSchema.Required, "confidence")
+			assert.Contains(t, agent.ResponseSchema.Required, "reasoning")
 		}
 	})
+
+	t.Run("no agents returns error", func(t *testing.T) {
+		cfg := &config.Config{
+			Agents: []config.AgentConfig{},
+		}
+
+		_, err := buildEvaluationRequest(cfg, "Test topic", 30*time.Second)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "no agents configured")
+	})
+}
+
+func TestDiscussionFactoryWiring(t *testing.T) {
+	t.Run("buildDiscussionFacilitator returns non-nil facilitator", func(t *testing.T) {
+		factory := &mockProviderFactory{}
+		facilitator := buildDiscussionFacilitator(factory)
+		assert.NotNil(t, facilitator)
+	})
+
+	t.Run("coreDetectorBridge satisfies consensus.Engine", func(t *testing.T) {
+		detector := &mockConsensusDetector{strategy: "structured"}
+		bridge := &coreDetectorBridge{detector: detector}
+
+		assert.Equal(t, "structured", bridge.Strategy())
+	})
+
+	t.Run("discussionFacilitatorAdapter implements DiscussionFacilitator", func(t *testing.T) {
+		var _ core.DiscussionFacilitator = &discussionFacilitatorAdapter{}
+	})
+}
+
+// mockProviderFactory for testing
+type mockProviderFactory struct{}
+
+func (f *mockProviderFactory) Get(name string) (providers.Provider, error) {
+	return nil, core.ErrProviderNotFound
+}
+
+// mockConsensusDetector for testing
+type mockConsensusDetector struct {
+	strategy string
+}
+
+func (d *mockConsensusDetector) DetectConsensus(ctx context.Context, responses []core.AgentResponse) (*core.ConsensusResult, error) {
+	return nil, nil
+}
+
+func (d *mockConsensusDetector) Strategy() string {
+	return d.strategy
 }

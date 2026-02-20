@@ -64,11 +64,12 @@ func (p *AgentPool) ExecuteParallel(ctx context.Context, topic string) ([]AgentR
 
 			// Build completion request
 			req := providers.CompletionRequest{
-				Prompt:       topic,
-				SystemPrompt: agent.SystemPrompt,
-				Model:        agent.Model,
-				Temperature:  agent.Temperature,
-				MaxTokens:    0, // Use provider default
+				Prompt:         topic,
+				SystemPrompt:   agent.SystemPrompt,
+				Model:          agent.Model,
+				Temperature:    agent.Temperature,
+				MaxTokens:      0, // Use provider default
+				ResponseSchema: agent.ResponseSchema,
 			}
 
 			// Call provider
