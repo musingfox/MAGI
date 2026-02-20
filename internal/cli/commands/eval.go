@@ -78,6 +78,14 @@ func runEval(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to register providers: %w", err)
 	}
 
+	// Validate all agents use registered providers
+	registered := factory.List()
+	for _, agent := range cfg.Agents {
+		if !contains(registered, agent.Provider) {
+			return fmt.Errorf("agent %q uses provider %q which is not available (available: %v)", agent.Name, agent.Provider, registered)
+		}
+	}
+
 	// Build evaluation request
 	ctx := context.Background()
 	req, err := buildEvaluationRequest(cfg, topic, evalTimeout)
@@ -164,6 +172,15 @@ func buildEvaluationRequest(cfg *config.Config, topic string, timeout time.Durat
 	}, nil
 }
 
+func contains(slice []string, item string) bool {
+	for _, s := range slice {
+		if s == item {
+			return true
+		}
+	}
+	return false
+}
+
 // registerProviders registers all configured providers
 func registerProviders(cfg *config.Config, factory *providers.Factory) error {
 	// Register OpenAI if configured
@@ -176,6 +193,12 @@ func registerProviders(cfg *config.Config, factory *providers.Factory) error {
 	if cfg.Providers.AnthropicAPIKey != "" {
 		provider := providers.NewAnthropicProvider(cfg.Providers.AnthropicAPIKey, "")
 		factory.Register("anthropic", provider)
+	}
+
+	// Register Gemini if configured
+	if cfg.Providers.GoogleAPIKey != "" {
+		provider := providers.NewGeminiProvider(cfg.Providers.GoogleAPIKey, "")
+		factory.Register("gemini", provider)
 	}
 
 	return nil

@@ -14,9 +14,10 @@ import (
 // NewProvidersCmd creates the providers command
 func NewProvidersCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "providers",
-		Short: "Manage AI providers",
-		Long:  `Commands for listing and testing AI provider connectivity.`,
+		Use:     "providers",
+		Aliases: []string{"provider"},
+		Short:   "Manage AI providers",
+		Long:    `Commands for listing and testing AI provider connectivity.`,
 	}
 
 	cmd.AddCommand(newProvidersListCmd())
@@ -44,6 +45,7 @@ func runProvidersList(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(cmd.OutOrStdout(), "Available Providers:\n\n")
 		fmt.Fprintf(cmd.OutOrStdout(), "1. OpenAI - GPT models\n")
 		fmt.Fprintf(cmd.OutOrStdout(), "2. Anthropic - Claude models\n")
+		fmt.Fprintf(cmd.OutOrStdout(), "3. Gemini - Google Gemini models\n")
 		fmt.Fprintf(cmd.OutOrStdout(), "\nNote: No configuration loaded. Use 'magi config init' to create one.\n")
 		return nil
 	}
@@ -66,6 +68,15 @@ func runProvidersList(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Fprintf(cmd.OutOrStdout(), "○ Anthropic - Not configured\n")
 		fmt.Fprintf(cmd.OutOrStdout(), "  Set ANTHROPIC_API_KEY or configure in config file\n")
+	}
+
+	// Check Gemini
+	if cfg.Providers.GoogleAPIKey != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "✓ Gemini - Configured\n")
+		fmt.Fprintf(cmd.OutOrStdout(), "  Models: gemini-2.5-pro, gemini-2.5-flash, gemini-2.0-flash\n")
+	} else {
+		fmt.Fprintf(cmd.OutOrStdout(), "○ Gemini - Not configured\n")
+		fmt.Fprintf(cmd.OutOrStdout(), "  Set GOOGLE_API_KEY or configure in config file\n")
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "\nUse 'magi providers test <name>' to test connectivity\n")
@@ -109,8 +120,13 @@ func runProvidersTest(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("Anthropic API key not configured")
 		}
 		provider = providers.NewAnthropicProvider(cfg.Providers.AnthropicAPIKey, "")
+	case "gemini":
+		if cfg.Providers.GoogleAPIKey == "" {
+			return fmt.Errorf("Google API key not configured")
+		}
+		provider = providers.NewGeminiProvider(cfg.Providers.GoogleAPIKey, "")
 	default:
-		return fmt.Errorf("unknown provider: %s (supported: openai, anthropic)", providerName)
+		return fmt.Errorf("unknown provider: %s (supported: openai, anthropic, gemini)", providerName)
 	}
 
 	// Validate config
@@ -151,6 +167,8 @@ func getDefaultModel(provider string) string {
 		return "gpt-3.5-turbo"
 	case "anthropic":
 		return "claude-3-haiku-20240307"
+	case "gemini":
+		return "gemini-2.0-flash"
 	default:
 		return ""
 	}
