@@ -35,6 +35,7 @@ type DiscussionFacilitatorResult struct {
 	FinalConsensus *ConsensusResult
 	TotalRounds    int
 	LastResponses  []AgentResponse
+	RoundSnapshots []DiscussionRoundSnapshot // NEW: preserved round history
 }
 
 // DiscussionFacilitator defines the interface for managing discussion rounds
@@ -91,6 +92,9 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 	// Phase 1: Initialization
 	evaluationID := uuid.New().String()
 	startTime := time.Now()
+
+	// Initialize observation recorder
+	recorder := NewObservationRecorder()
 
 	logger.Info("Starting evaluation",
 		zap.String("evaluation_id", evaluationID),
@@ -184,12 +188,17 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 	consensusEngine := o.buildConsensusEngine(req.ConsensusStrategy, req.ConsensusThreshold)
 
 	consensusResult, consensusErr := consensusEngine.DetectConsensus(evalCtx, validResponses)
+
+	// Record initial round observations
+	recorder.RecordRound(0, validResponses, consensusResult)
+
 	if consensusErr != nil {
 		logger.Warn("Consensus detection failed, assuming consensus",
 			zap.String("evaluation_id", evaluationID),
 			zap.Error(consensusErr),
 		)
 		// Graceful degradation: return success without consensus analysis
+		recorder.Finalize()
 		totalTime := time.Since(startTime)
 		result := &EvaluationResult{
 			ID:               evaluationID,
@@ -199,6 +208,7 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 			DiscussionRounds: 0,
 			TotalTime:        totalTime,
 			Status:           StatusConsensus,
+			Timeline:         recorder.GetTimeline(),
 		}
 		state.updateResult(result)
 		state.updateStatus(StatusConsensus)
@@ -211,6 +221,7 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 			zap.String("evaluation_id", evaluationID),
 		)
 
+		recorder.Finalize()
 		totalTime := time.Since(startTime)
 		result := &EvaluationResult{
 			ID:               evaluationID,
@@ -220,6 +231,7 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 			DiscussionRounds: 0,
 			TotalTime:        totalTime,
 			Status:           StatusConsensus,
+			Timeline:         recorder.GetTimeline(),
 		}
 
 		state.updateResult(result)
@@ -269,6 +281,7 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 					zap.Int("rounds", discussionRounds),
 				)
 
+				recorder.Finalize()
 				totalTime := time.Since(startTime)
 				result := &EvaluationResult{
 					ID:               evaluationID,
@@ -278,6 +291,8 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 					DiscussionRounds: discussionRounds,
 					TotalTime:        totalTime,
 					Status:           StatusConsensus,
+					Timeline:         recorder.GetTimeline(),
+					RoundHistory:     discResult.RoundSnapshots,
 				}
 
 				state.updateResult(result)
@@ -290,6 +305,7 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 	// Phase 9: Generate clarification questions if no consensus
 	clarificationQuestions := generateClarificationQuestions(finalConsensus.DivergentPoints)
 
+	recorder.Finalize()
 	totalTime := time.Since(startTime)
 	result := &EvaluationResult{
 		ID:                     evaluationID,
@@ -301,6 +317,7 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 		ClarificationNeeded:    true,
 		ClarificationQuestions: clarificationQuestions,
 		Status:                 StatusDivergent,
+		Timeline:               recorder.GetTimeline(),
 	}
 
 	state.updateResult(result)
@@ -411,7 +428,7 @@ func buildDefaultConsensusEngine(strategy string, threshold float64) ConsensusDe
 		threshold = 0.8
 	}
 	_ = strings.ToLower(strategy) // strategy used by external wiring
-	return nil // Implemented externally via WithConsensusBuilder
+	return nil                    // Implemented externally via WithConsensusBuilder
 }
 
 // generateClarificationQuestions generates questions based on divergent points

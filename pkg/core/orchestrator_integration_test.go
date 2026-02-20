@@ -111,10 +111,22 @@ func (d *discussionFacilitatorAdapter) FacilitateDiscussion(ctx context.Context,
 		lastResponses = result.Rounds[len(result.Rounds)-1].Responses
 	}
 
+	// Convert discussion rounds to snapshots
+	snapshots := make([]core.DiscussionRoundSnapshot, len(result.Rounds))
+	for i, round := range result.Rounds {
+		snapshots[i] = core.DiscussionRoundSnapshot{
+			RoundNumber:     round.RoundNumber,
+			Responses:       round.Responses,
+			ConsensusResult: round.Consensus,
+			// StartTime/EndTime not available in current implementation
+		}
+	}
+
 	return &core.DiscussionFacilitatorResult{
 		FinalConsensus: result.FinalConsensus,
 		TotalRounds:    result.TotalRounds,
 		LastResponses:  lastResponses,
+		RoundSnapshots: snapshots,
 	}, nil
 }
 
@@ -427,4 +439,118 @@ func makeStructuredResponse(conclusion string, confidence float64, reasoning []s
 			"reasoning":  toInterfaceSlice(reasoning),
 		},
 	}
+}
+
+// TestOrchestratorEvaluate_ObservabilityTimeline tests Timeline and RoundHistory population
+func TestOrchestratorEvaluate_ObservabilityTimeline(t *testing.T) {
+	t.Run("timeline populated on initial consensus", func(t *testing.T) {
+		factory := newIntMockFactory()
+
+		agreeProvider := &structuredMockProvider{
+			conclusion: "Answer A",
+			confidence: 0.9,
+			reasoning:  []string{"reason 1"},
+			name:       "mock",
+		}
+		factory.Register("mock", agreeProvider)
+
+		orch := newTestOrchestrator(factory)
+
+		req := core.EvaluationRequest{
+			Topic: "test topic",
+			Agents: []core.AgentConfig{
+				{Name: "agent1", Provider: "mock", Model: "mock-model"},
+				{Name: "agent2", Provider: "mock", Model: "mock-model"},
+				{Name: "agent3", Provider: "mock", Model: "mock-model"},
+			},
+			ConsensusThreshold:   0.85,
+			MaxDiscussionRounds:  0,
+			ConsensusStrategy:    "structured",
+		}
+
+		result, err := orch.Evaluate(context.Background(), req)
+
+		require.NoError(t, err)
+		assert.NotNil(t, result)
+		assert.Equal(t, core.StatusConsensus, result.Status)
+
+		// Verify Timeline is populated
+		require.NotNil(t, result.Timeline, "Timeline should not be nil")
+		assert.Len(t, result.Timeline.Observations, 3, "Should have 3 observations (one per agent)")
+		assert.Len(t, result.Timeline.ConsensusHistory, 1, "Should have 1 consensus history entry")
+
+		// Verify observations structure
+		for _, obs := range result.Timeline.Observations {
+			assert.Equal(t, 0, obs.Round, "Initial round should be 0")
+			assert.Equal(t, "Answer A", obs.Conclusion)
+			assert.Equal(t, 0.9, obs.Confidence)
+			assert.Nil(t, obs.PositionChange, "Round 0 should have no position change")
+		}
+
+		// Verify consensus history
+		assert.Equal(t, core.ConsensusReached, result.Timeline.ConsensusHistory[0].Status)
+		assert.Equal(t, 1.0, result.Timeline.ConsensusHistory[0].AgreementRatio)
+	})
+
+	t.Run("timeline and round history populated after discussion", func(t *testing.T) {
+		factory := newIntMockFactory()
+
+		callCount := 0
+		adaptiveProvider := &adaptiveMockProvider{
+			initialResponses: []*providers.CompletionResponse{
+				makeStructuredResponse("Answer A", 0.7, []string{"reason A"}),
+				makeStructuredResponse("Answer B", 0.6, []string{"reason B"}),
+				makeStructuredResponse("Answer C", 0.5, []string{"reason C"}),
+			},
+			discussionResponse: makeStructuredResponse("Answer B", 0.9, []string{"reason B converged"}),
+			callCount:          &callCount,
+		}
+		factory.Register("mock", adaptiveProvider)
+
+		orch := newTestOrchestrator(factory)
+
+		req := core.EvaluationRequest{
+			Topic: "test topic",
+			Agents: []core.AgentConfig{
+				{Name: "agent1", Provider: "mock", Model: "mock-model"},
+				{Name: "agent2", Provider: "mock", Model: "mock-model"},
+				{Name: "agent3", Provider: "mock", Model: "mock-model"},
+			},
+			ConsensusThreshold:   0.85,
+			MaxDiscussionRounds:  2,
+			ConsensusStrategy:    "structured",
+		}
+
+		result, err := orch.Evaluate(context.Background(), req)
+
+		require.NoError(t, err)
+		assert.NotNil(t, result)
+		assert.Equal(t, core.StatusConsensus, result.Status)
+		assert.Equal(t, 1, result.DiscussionRounds, "Should have 1 discussion round")
+
+		// Verify Timeline is populated (contains round 0 observations)
+		require.NotNil(t, result.Timeline, "Timeline should not be nil")
+
+		// Orchestrator-level observer only tracks round 0
+		// Discussion rounds are preserved in RoundHistory
+		assert.Len(t, result.Timeline.Observations, 3, "Should have 3 observations from initial round")
+
+		// Position changes would be recorded if observer tracked discussion rounds
+		// Currently, orchestrator observer only sees initial round
+		// (Future enhancement: integrate observer into discussion manager)
+
+		// Verify convergence metrics calculated
+		require.NotNil(t, result.Timeline.ConvergenceMetrics)
+
+		// Verify RoundHistory is populated
+		require.NotNil(t, result.RoundHistory, "RoundHistory should not be nil")
+		assert.Len(t, result.RoundHistory, 1, "Should have 1 discussion round snapshot")
+
+		// Verify round snapshot structure
+		snapshot := result.RoundHistory[0]
+		assert.Equal(t, 1, snapshot.RoundNumber)
+		assert.Len(t, snapshot.Responses, 3, "Should have 3 responses")
+		assert.NotNil(t, snapshot.ConsensusResult)
+		assert.Equal(t, core.ConsensusReached, snapshot.ConsensusResult.Status)
+	})
 }

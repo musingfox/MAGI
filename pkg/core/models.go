@@ -41,29 +41,32 @@ type AgentConfig struct {
 
 // EvaluationResult represents the final result of an evaluation
 type EvaluationResult struct {
-	ID                     string              `json:"id"`
-	Topic                  string              `json:"topic"`
-	AgentResponses         []AgentResponse     `json:"agent_responses"`
-	ConsensusResult        *ConsensusResult    `json:"consensus_result"`
-	DiscussionRounds       int                 `json:"discussion_rounds"`
-	TotalTime              time.Duration       `json:"total_time"`
-	ClarificationNeeded    bool                `json:"clarification_needed"`
-	ClarificationQuestions []string            `json:"clarification_questions,omitempty"`
-	FinalConclusion        string              `json:"final_conclusion,omitempty"`
+	ID                     string               `json:"id"`
+	Topic                  string               `json:"topic"`
+	AgentResponses         []AgentResponse      `json:"agent_responses"`
+	ConsensusResult        *ConsensusResult     `json:"consensus_result"`
+	DiscussionRounds       int                  `json:"discussion_rounds"`
+	TotalTime              time.Duration        `json:"total_time"`
+	ClarificationNeeded    bool                 `json:"clarification_needed"`
+	ClarificationQuestions []string             `json:"clarification_questions,omitempty"`
+	FinalConclusion        string               `json:"final_conclusion,omitempty"`
 	Status                 EvaluationStatusType `json:"status"`
+	// Observability: complete discussion history (nil when no discussion occurred)
+	Timeline     *ObservationTimeline      `json:"timeline,omitempty"`
+	RoundHistory []DiscussionRoundSnapshot `json:"round_history,omitempty"`
 }
 
 // AgentResponse represents a single agent's response
 type AgentResponse struct {
-	AgentName      string                    `json:"agent_name"`
-	Provider       string                    `json:"provider"`
-	Model          string                    `json:"model"`
-	ResponseText   string                    `json:"response_text"`
-	Timestamp      time.Time                 `json:"timestamp"`
-	ExecutionTime  time.Duration             `json:"execution_time"`
-	TokensUsed     int                       `json:"tokens_used"`
-	Error          string                    `json:"error,omitempty"`
-	StructuredData *AgentStructuredResponse  `json:"structured_data,omitempty"`
+	AgentName      string                   `json:"agent_name"`
+	Provider       string                   `json:"provider"`
+	Model          string                   `json:"model"`
+	ResponseText   string                   `json:"response_text"`
+	Timestamp      time.Time                `json:"timestamp"`
+	ExecutionTime  time.Duration            `json:"execution_time"`
+	TokensUsed     int                      `json:"tokens_used"`
+	Error          string                   `json:"error,omitempty"`
+	StructuredData *AgentStructuredResponse `json:"structured_data,omitempty"`
 }
 
 // AgentStructuredResponse defines the schema for structured agent responses

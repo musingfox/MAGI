@@ -210,10 +210,22 @@ func (d *discussionFacilitatorAdapter) FacilitateDiscussion(ctx context.Context,
 		lastResponses = result.Rounds[len(result.Rounds)-1].Responses
 	}
 
+	// Convert discussion rounds to snapshots
+	snapshots := make([]core.DiscussionRoundSnapshot, len(result.Rounds))
+	for i, round := range result.Rounds {
+		snapshots[i] = core.DiscussionRoundSnapshot{
+			RoundNumber:     round.RoundNumber,
+			Responses:       round.Responses,
+			ConsensusResult: round.Consensus,
+			// StartTime/EndTime not available in current implementation
+		}
+	}
+
 	return &core.DiscussionFacilitatorResult{
 		FinalConsensus: result.FinalConsensus,
 		TotalRounds:    result.TotalRounds,
 		LastResponses:  lastResponses,
+		RoundSnapshots: snapshots,
 	}, nil
 }
 
