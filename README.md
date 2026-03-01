@@ -213,6 +213,46 @@ magi eval "Should we adopt microservices architecture?"
 
 For detailed CLI documentation, see [docs/cli.md](docs/cli.md).
 
+### Using Ollama (Local LLM)
+
+MAGI supports Ollama for running local LLMs without API keys:
+
+1. **Install and start Ollama**:
+
+```bash
+# Install Ollama (see https://ollama.ai)
+curl https://ollama.ai/install.sh | sh
+
+# Pull a model
+ollama pull llama3.2
+
+# Ollama runs on http://localhost:11434 by default
+```
+
+2. **Configure Ollama in config.toml**:
+
+```toml
+[[agents]]
+name = "local_agent"
+provider = "ollama"
+model = "llama3.2"
+system_prompt = "You are a helpful local AI assistant."
+temperature = 0.7
+
+[providers]
+ollama_base_url = "http://localhost:11434"  # Optional, this is the default
+```
+
+3. **Run evaluation with Ollama**:
+
+```bash
+magi eval "What is the capital of France?"
+```
+
+**Supported Ollama Models**: llama3.2, mistral, qwen2.5, gemma2
+
+**Note**: Ollama provider requires Ollama 0.1.0+ for JSON mode support.
+
 ## CLI Usage
 
 ### Basic Evaluation
@@ -251,7 +291,7 @@ magi eval "Architecture decision" --format json --detail
 magi providers list
 
 # Test provider connectivity
-magi providers test openai
+magi providers test ollama  # or openai, anthropic, gemini
 
 # Show current configuration
 magi config show
