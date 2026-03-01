@@ -236,3 +236,195 @@ func (d *mockConsensusDetector) DetectConsensus(ctx context.Context, responses [
 func (d *mockConsensusDetector) Strategy() string {
 	return d.strategy
 }
+
+func TestEvalCmd_ResumeFlags(t *testing.T) {
+	t.Run("resume flag exists", func(t *testing.T) {
+		cmd := NewEvalCmd()
+		resumeFlag := cmd.Flags().Lookup("resume")
+		assert.NotNil(t, resumeFlag)
+		assert.Equal(t, "false", resumeFlag.DefValue)
+	})
+
+	t.Run("context flag exists", func(t *testing.T) {
+		cmd := NewEvalCmd()
+		contextFlag := cmd.Flags().Lookup("context")
+		assert.NotNil(t, contextFlag)
+		assert.Equal(t, "", contextFlag.DefValue)
+	})
+
+	t.Run("enable-continuation flag exists", func(t *testing.T) {
+		cmd := NewEvalCmd()
+		flag := cmd.Flags().Lookup("enable-continuation")
+		assert.NotNil(t, flag)
+		assert.Equal(t, "false", flag.DefValue)
+	})
+
+	t.Run("max-extra-rounds flag exists", func(t *testing.T) {
+		cmd := NewEvalCmd()
+		flag := cmd.Flags().Lookup("max-extra-rounds")
+		assert.NotNil(t, flag)
+		assert.Equal(t, "3", flag.DefValue)
+	})
+
+	t.Run("min-convergence-delta flag exists", func(t *testing.T) {
+		cmd := NewEvalCmd()
+		flag := cmd.Flags().Lookup("min-convergence-delta")
+		assert.NotNil(t, flag)
+		assert.Equal(t, "0.05", flag.DefValue)
+	})
+
+	t.Run("focus-outliers flag exists", func(t *testing.T) {
+		cmd := NewEvalCmd()
+		flag := cmd.Flags().Lookup("focus-outliers")
+		assert.NotNil(t, flag)
+		assert.Equal(t, "false", flag.DefValue)
+	})
+}
+
+func TestBuildEvaluationRequest_WithResumeContext(t *testing.T) {
+	t.Run("includes resume context when provided", func(t *testing.T) {
+		cfg := &config.Config{
+			Agents: []config.AgentConfig{
+				{
+					Name:     "agent1",
+					Provider: "openai",
+					Model:    "gpt-4",
+				},
+			},
+			Consensus: config.ConsensusConfig{
+				Strategy:  "structured",
+				Threshold: 0.85,
+			},
+		}
+
+		resumeCtx := &core.ResumeContext{
+			PreviousResult: &core.EvaluationResult{
+				Status: core.StatusDivergent,
+			},
+			PreviousTimeline: &core.ObservationTimeline{
+				Observations: []core.AgentObservation{},
+			},
+			AdditionalContext: "Please focus on X",
+		}
+
+		req, err := buildEvaluationRequest(cfg, "Test topic", 60*time.Second, resumeCtx)
+
+		require.NoError(t, err)
+		assert.NotNil(t, req.ResumeContext)
+		assert.Equal(t, resumeCtx, req.ResumeContext)
+		assert.Equal(t, "Please focus on X", req.ResumeContext.AdditionalContext)
+	})
+
+	t.Run("nil resume context when not resuming", func(t *testing.T) {
+		cfg := &config.Config{
+			Agents: []config.AgentConfig{
+				{
+					Name:     "agent1",
+					Provider: "openai",
+					Model:    "gpt-4",
+				},
+			},
+		}
+
+		req, err := buildEvaluationRequest(cfg, "Test topic", 60*time.Second, nil)
+
+		require.NoError(t, err)
+		assert.Nil(t, req.ResumeContext)
+	})
+}
+
+func TestBuildEvaluationRequest_EnablesContinuation(t *testing.T) {
+	t.Run("enables continuation when resume context provided", func(t *testing.T) {
+		cfg := &config.Config{
+			Agents: []config.AgentConfig{
+				{
+					Name:     "agent1",
+					Provider: "openai",
+					Model:    "gpt-4",
+				},
+			},
+		}
+
+		resumeCtx := &core.ResumeContext{
+			PreviousResult: &core.EvaluationResult{
+				Status: core.StatusDivergent,
+			},
+			PreviousTimeline: &core.ObservationTimeline{},
+		}
+
+		// Set evalResume flag globally (simulating flag being set)
+		oldResume := evalResume
+		evalResume = true
+		defer func() { evalResume = oldResume }()
+
+		req, err := buildEvaluationRequest(cfg, "Test topic", 60*time.Second, resumeCtx)
+
+		require.NoError(t, err)
+		require.NotNil(t, req.ContinuationConfig)
+		assert.True(t, req.ContinuationConfig.EnableDivergenceHandling)
+	})
+
+	t.Run("enables continuation when enable-continuation flag set", func(t *testing.T) {
+		cfg := &config.Config{
+			Agents: []config.AgentConfig{
+				{
+					Name:     "agent1",
+					Provider: "openai",
+					Model:    "gpt-4",
+				},
+			},
+		}
+
+		oldContinuation := evalEnableContinuation
+		oldMaxExtra := evalMaxExtraRounds
+		oldMinDelta := evalMinConvergenceDelta
+		oldFocus := evalFocusOutliers
+
+		evalEnableContinuation = true
+		evalMaxExtraRounds = 5
+		evalMinConvergenceDelta = 0.1
+		evalFocusOutliers = true
+
+		defer func() {
+			evalEnableContinuation = oldContinuation
+			evalMaxExtraRounds = oldMaxExtra
+			evalMinConvergenceDelta = oldMinDelta
+			evalFocusOutliers = oldFocus
+		}()
+
+		req, err := buildEvaluationRequest(cfg, "Test topic", 60*time.Second, nil)
+
+		require.NoError(t, err)
+		require.NotNil(t, req.ContinuationConfig)
+		assert.True(t, req.ContinuationConfig.EnableDivergenceHandling)
+		assert.Equal(t, 5, req.ContinuationConfig.MaxExtraRounds)
+		assert.Equal(t, 0.1, req.ContinuationConfig.MinConvergenceDelta)
+		assert.True(t, req.ContinuationConfig.FocusOnOutliers)
+	})
+
+	t.Run("no continuation config when neither flag set", func(t *testing.T) {
+		cfg := &config.Config{
+			Agents: []config.AgentConfig{
+				{
+					Name:     "agent1",
+					Provider: "openai",
+					Model:    "gpt-4",
+				},
+			},
+		}
+
+		oldContinuation := evalEnableContinuation
+		oldResume := evalResume
+		evalEnableContinuation = false
+		evalResume = false
+		defer func() {
+			evalEnableContinuation = oldContinuation
+			evalResume = oldResume
+		}()
+
+		req, err := buildEvaluationRequest(cfg, "Test topic", 60*time.Second, nil)
+
+		require.NoError(t, err)
+		assert.Nil(t, req.ContinuationConfig)
+	})
+}

@@ -604,3 +604,222 @@ func TestRecordRound_WithError(t *testing.T) {
 	obs := timeline.Observations[0]
 	assert.Equal(t, "execution timeout", obs.Error)
 }
+
+func TestRestoreTimeline(t *testing.T) {
+	t.Run("restore valid timeline with all data", func(t *testing.T) {
+		// Create recorder and record some data
+		recorder1 := NewObservationRecorder()
+
+		round0 := []AgentResponse{
+			{
+				AgentName:    "agent1",
+				ResponseText: "Answer A",
+				Timestamp:    time.Now(),
+				StructuredData: &AgentStructuredResponse{
+					Conclusion: "Answer A",
+					Confidence: 0.7,
+					Reasoning:  []string{"reason 1"},
+				},
+			},
+			{
+				AgentName:    "agent2",
+				ResponseText: "Answer B",
+				Timestamp:    time.Now(),
+				StructuredData: &AgentStructuredResponse{
+					Conclusion: "Answer B",
+					Confidence: 0.6,
+					Reasoning:  []string{"reason 2"},
+				},
+			},
+		}
+		consensus0 := &ConsensusResult{
+			Status:           Divergent,
+			Confidence:       0.0,
+			MajorityPosition: "",
+			OutlierAgents:    []string{"agent2"},
+		}
+		recorder1.RecordRound(0, round0, consensus0)
+
+		round1 := []AgentResponse{
+			{
+				AgentName:    "agent1",
+				ResponseText: "Answer A",
+				Timestamp:    time.Now(),
+				StructuredData: &AgentStructuredResponse{
+					Conclusion: "Answer A",
+					Confidence: 0.8,
+					Reasoning:  []string{"reason 1"},
+				},
+			},
+			{
+				AgentName:    "agent2",
+				ResponseText: "Answer A",
+				Timestamp:    time.Now(),
+				StructuredData: &AgentStructuredResponse{
+					Conclusion: "Answer A",
+					Confidence: 0.75,
+					Reasoning:  []string{"reason 2"},
+				},
+			},
+		}
+		consensus1 := &ConsensusResult{
+			Status:           ConsensusReached,
+			Confidence:       0.77,
+			MajorityPosition: "Answer A",
+			OutlierAgents:    []string{},
+		}
+		recorder1.RecordRound(1, round1, consensus1)
+		recorder1.Finalize()
+
+		savedTimeline := recorder1.GetTimeline()
+
+		// Create new recorder and restore
+		recorder2 := NewObservationRecorder()
+		recorder2.RestoreTimeline(savedTimeline)
+
+		restoredTimeline := recorder2.GetTimeline()
+
+		// Verify observations restored
+		require.Len(t, restoredTimeline.Observations, 4)
+		assert.Equal(t, savedTimeline.Observations, restoredTimeline.Observations)
+
+		// Verify consensus history restored
+		require.Len(t, restoredTimeline.ConsensusHistory, 2)
+		assert.Equal(t, savedTimeline.ConsensusHistory, restoredTimeline.ConsensusHistory)
+
+		// Verify position changes restored
+		assert.Equal(t, savedTimeline.PositionChanges, restoredTimeline.PositionChanges)
+		assert.Len(t, restoredTimeline.PositionChanges["agent1"], 1)
+		assert.Len(t, restoredTimeline.PositionChanges["agent2"], 1)
+
+		// Verify convergence metrics restored
+		assert.Equal(t, savedTimeline.ConvergenceMetrics, restoredTimeline.ConvergenceMetrics)
+	})
+
+	t.Run("restore with nil timeline", func(t *testing.T) {
+		recorder := NewObservationRecorder()
+
+		// Record some initial data
+		responses := []AgentResponse{
+			{
+				AgentName:    "agent1",
+				ResponseText: "Answer A",
+				Timestamp:    time.Now(),
+			},
+		}
+		recorder.RecordRound(0, responses, nil)
+
+		// Restore with nil - should not crash
+		recorder.RestoreTimeline(nil)
+
+		timeline := recorder.GetTimeline()
+		// Original observations should be unchanged
+		assert.Len(t, timeline.Observations, 1)
+	})
+
+	t.Run("rebuilds previousRound map correctly", func(t *testing.T) {
+		// Create timeline with multiple rounds
+		recorder1 := NewObservationRecorder()
+
+		round0 := []AgentResponse{
+			{
+				AgentName: "agent1",
+				Timestamp: time.Now(),
+				StructuredData: &AgentStructuredResponse{
+					Conclusion: "Answer A",
+					Confidence: 0.7,
+				},
+			},
+			{
+				AgentName: "agent2",
+				Timestamp: time.Now(),
+				StructuredData: &AgentStructuredResponse{
+					Conclusion: "Answer B",
+					Confidence: 0.6,
+				},
+			},
+		}
+		recorder1.RecordRound(0, round0, nil)
+
+		round1 := []AgentResponse{
+			{
+				AgentName: "agent1",
+				Timestamp: time.Now(),
+				StructuredData: &AgentStructuredResponse{
+					Conclusion: "Answer A",
+					Confidence: 0.8,
+				},
+			},
+			{
+				AgentName: "agent2",
+				Timestamp: time.Now(),
+				StructuredData: &AgentStructuredResponse{
+					Conclusion: "Answer A",
+					Confidence: 0.75,
+				},
+			},
+		}
+		recorder1.RecordRound(1, round1, nil)
+
+		savedTimeline := recorder1.GetTimeline()
+
+		// Create new recorder and restore
+		recorder2 := NewObservationRecorder()
+		recorder2.RestoreTimeline(savedTimeline)
+
+		// Now record round 2 - should detect position changes from round 1
+		round2 := []AgentResponse{
+			{
+				AgentName: "agent1",
+				Timestamp: time.Now(),
+				StructuredData: &AgentStructuredResponse{
+					Conclusion: "Answer B",
+					Confidence: 0.85,
+				},
+			},
+			{
+				AgentName: "agent2",
+				Timestamp: time.Now(),
+				StructuredData: &AgentStructuredResponse{
+					Conclusion: "Answer A",
+					Confidence: 0.8,
+				},
+			},
+		}
+		recorder2.RecordRound(2, round2, nil)
+
+		timeline := recorder2.GetTimeline()
+
+		// Verify round 2 position changes are detected (based on round 1)
+		require.Len(t, timeline.Observations, 6) // 2 agents × 3 rounds
+
+		round2Obs := timeline.Observations[4:6]
+		for _, obs := range round2Obs {
+			require.NotNil(t, obs.PositionChange, "round 2 should detect changes from round 1")
+			if obs.AgentName == "agent1" {
+				assert.True(t, obs.PositionChange.Changed, "agent1 changed from A to B")
+				assert.Equal(t, "Answer A", obs.PositionChange.PreviousConclusion)
+				assert.Equal(t, "Answer B", obs.PositionChange.CurrentConclusion)
+			} else {
+				assert.False(t, obs.PositionChange.Changed, "agent2 stayed at A")
+			}
+		}
+	})
+
+	t.Run("restore empty timeline", func(t *testing.T) {
+		recorder := NewObservationRecorder()
+
+		emptyTimeline := &ObservationTimeline{
+			Observations:     []AgentObservation{},
+			ConsensusHistory: []ConsensusEvolution{},
+			PositionChanges:  map[string][]PositionChange{},
+		}
+
+		recorder.RestoreTimeline(emptyTimeline)
+
+		timeline := recorder.GetTimeline()
+		assert.Empty(t, timeline.Observations)
+		assert.Empty(t, timeline.ConsensusHistory)
+		assert.Empty(t, timeline.PositionChanges)
+	})
+}
