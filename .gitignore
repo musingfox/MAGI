@@ -1,8 +1,8 @@
 # Config with secrets
 config.toml
 
-# Agent Workspace
-.agents/
+# Agent Workspace (ignore state, track templates and outputs)
+.agents/.state/
 
 # Common build artifacts
 node_modules/
