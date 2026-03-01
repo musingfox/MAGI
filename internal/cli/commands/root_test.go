@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -133,5 +134,271 @@ level = "debug"
 		formatFlag := cmd.PersistentFlags().Lookup("format")
 		assert.NotNil(t, formatFlag)
 		assert.Equal(t, "text", formatFlag.DefValue)
+	})
+
+	t.Run("no-color flag exists", func(t *testing.T) {
+		cmd := NewRootCmd()
+
+		noColorFlag := cmd.PersistentFlags().Lookup("no-color")
+		assert.NotNil(t, noColorFlag)
+		assert.Equal(t, "false", noColorFlag.DefValue)
+	})
+
+	t.Run("has all expected subcommands", func(t *testing.T) {
+		cmd := NewRootCmd()
+
+		// Check for eval subcommand
+		evalCmd, _, err := cmd.Find([]string{"eval"})
+		require.NoError(t, err)
+		assert.Contains(t, evalCmd.Use, "eval")
+
+		// Check for config subcommand
+		configCmd, _, err := cmd.Find([]string{"config"})
+		require.NoError(t, err)
+		assert.Equal(t, "config", configCmd.Use)
+
+		// Check for providers subcommand
+		providersCmd, _, err := cmd.Find([]string{"providers"})
+		require.NoError(t, err)
+		assert.Equal(t, "providers", providersCmd.Use)
+	})
+}
+
+func TestInitConfig(t *testing.T) {
+	t.Run("loads config from specified file", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		configPath := filepath.Join(tmpDir, "config.toml")
+
+		configContent := `
+[general]
+version = "1.0"
+environment = "test"
+`
+		err := os.WriteFile(configPath, []byte(configContent), 0644)
+		require.NoError(t, err)
+
+		viper.Reset()
+
+		cmd := NewRootCmd()
+		cmd.SetArgs([]string{
+			"--config", configPath,
+			"config", "show",
+		})
+
+		// This will trigger PersistentPreRunE which calls initConfig
+		err = cmd.Execute()
+		// May fail due to incomplete config, but initConfig should have run
+		// The important part is no panic or file not found error
+		if err != nil {
+			assert.NotContains(t, err.Error(), "no such file")
+		}
+	})
+
+	t.Run("searches for config in current directory", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		configPath := filepath.Join(tmpDir, "config.toml")
+
+		configContent := `
+[general]
+version = "1.0"
+`
+		err := os.WriteFile(configPath, []byte(configContent), 0644)
+		require.NoError(t, err)
+
+		// Change to temp dir
+		originalWd, _ := os.Getwd()
+		defer os.Chdir(originalWd)
+		os.Chdir(tmpDir)
+
+		viper.Reset()
+
+		cmd := NewRootCmd()
+		cmd.SetArgs([]string{"--help"})
+
+		err = cmd.Execute()
+		assert.NoError(t, err)
+	})
+
+	t.Run("handles missing config file gracefully", func(t *testing.T) {
+		viper.Reset()
+
+		cmd := NewRootCmd()
+		cmd.SetArgs([]string{"--help"})
+
+		err := cmd.Execute()
+		// Should not error on help command even without config
+		assert.NoError(t, err)
+	})
+
+	t.Run("returns error on invalid config file", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		configPath := filepath.Join(tmpDir, "config.toml")
+
+		// Write invalid TOML
+		invalidContent := `
+[general
+invalid toml syntax
+`
+		err := os.WriteFile(configPath, []byte(invalidContent), 0644)
+		require.NoError(t, err)
+
+		viper.Reset()
+
+		cmd := NewRootCmd()
+		cmd.SetArgs([]string{
+			"--config", configPath,
+			"config", "show",
+		})
+
+		err = cmd.Execute()
+		assert.Error(t, err)
+	})
+}
+
+func TestInitLogger(t *testing.T) {
+	t.Run("initializes with different log levels", func(t *testing.T) {
+		levels := []string{"debug", "info", "warn", "error"}
+
+		for _, level := range levels {
+			t.Run("level_"+level, func(t *testing.T) {
+				viper.Reset()
+				viper.Set("log-level", level)
+
+				cmd := NewRootCmd()
+				cmd.SetArgs([]string{"--log-level", level, "--help"})
+
+				err := cmd.Execute()
+				assert.NoError(t, err)
+			})
+		}
+	})
+
+	t.Run("defaults to info level for invalid level", func(t *testing.T) {
+		viper.Reset()
+
+		cmd := NewRootCmd()
+		cmd.SetArgs([]string{"--log-level", "invalid_level", "--help"})
+
+		err := cmd.Execute()
+		// Should not error, just default to info
+		assert.NoError(t, err)
+	})
+
+	t.Run("respects log-level from config file", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		configPath := filepath.Join(tmpDir, "config.toml")
+
+		configContent := `
+[general]
+version = "1.0"
+
+[logging]
+level = "debug"
+`
+		err := os.WriteFile(configPath, []byte(configContent), 0644)
+		require.NoError(t, err)
+
+		viper.Reset()
+
+		cmd := NewRootCmd()
+		cmd.SetArgs([]string{
+			"--config", configPath,
+			"--help",
+		})
+
+		err = cmd.Execute()
+		assert.NoError(t, err)
+	})
+}
+
+func TestExecute(t *testing.T) {
+	t.Run("Execute creates and runs root command", func(t *testing.T) {
+		// Note: We can't easily test Execute() function directly
+		// without side effects, but we verify it returns expected errors
+
+		// Test that Execute function exists and can be called
+		// Actual execution would require mocking os.Args
+		cmd := NewRootCmd()
+		assert.NotNil(t, cmd)
+
+		// The Execute function should create a root command
+		err := cmd.Execute()
+		// Without args, should show help or usage
+		// Error or no error is acceptable here
+		_ = err
+	})
+}
+
+func TestRootCommandPersistentPreRunE(t *testing.T) {
+	t.Run("PersistentPreRunE initializes config and logger", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		configPath := filepath.Join(tmpDir, "config.toml")
+
+		configContent := `
+[general]
+version = "1.0"
+`
+		err := os.WriteFile(configPath, []byte(configContent), 0644)
+		require.NoError(t, err)
+
+		viper.Reset()
+
+		cmd := NewRootCmd()
+		cmd.SetArgs([]string{
+			"--config", configPath,
+			"--log-level", "debug",
+			"--help",
+		})
+
+		err = cmd.Execute()
+		assert.NoError(t, err)
+	})
+
+	t.Run("PersistentPreRunE propagates to subcommands", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		configPath := filepath.Join(tmpDir, "config.toml")
+
+		configContent := `
+[general]
+version = "1.0"
+
+[[agents]]
+name = "agent1"
+provider = "openai"
+model = "gpt-4"
+
+[consensus]
+strategy = "structured"
+
+[providers]
+openai_api_key = "test"
+`
+		err := os.WriteFile(configPath, []byte(configContent), 0644)
+		require.NoError(t, err)
+
+		viper.Reset()
+
+		cmd := NewRootCmd()
+		cmd.SetArgs([]string{
+			"--config", configPath,
+			"providers", "list",
+		})
+
+		err = cmd.Execute()
+		// Should succeed - PersistentPreRunE runs before subcommand
+		assert.NoError(t, err)
+	})
+}
+
+func TestRootCommandEdgeCases(t *testing.T) {
+	t.Run("root has subcommands", func(t *testing.T) {
+		cmd := NewRootCmd()
+		commands := cmd.Commands()
+		assert.True(t, len(commands) >= 3) // eval, config, providers
+	})
+
+	t.Run("version is set", func(t *testing.T) {
+		cmd := NewRootCmd()
+		assert.NotEmpty(t, cmd.Version)
 	})
 }

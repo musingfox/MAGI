@@ -37,3 +37,10 @@ func TestProvidersList(t *testing.T) {
 		assert.NoError(t, err)
 	})
 }
+
+func TestProvidersAliases(t *testing.T) {
+	t.Run("provider alias works", func(t *testing.T) {
+		cmd := NewProvidersCmd()
+		assert.Contains(t, cmd.Aliases, "provider")
+	})
+}

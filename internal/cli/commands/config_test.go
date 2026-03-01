@@ -71,3 +71,13 @@ func TestConfigValidate(t *testing.T) {
 		assert.Equal(t, "validate", validateCmd.Use)
 	})
 }
+
+func TestConfigInitEdgeCases(t *testing.T) {
+	t.Run("init fails when directory does not exist", func(t *testing.T) {
+		cmd := NewConfigCmd()
+		cmd.SetArgs([]string{"init", "--output", "/nonexistent/dir/config.toml"})
+
+		err := cmd.Execute()
+		assert.Error(t, err)
+	})
+}
