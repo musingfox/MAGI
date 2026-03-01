@@ -125,8 +125,14 @@ func runProvidersTest(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("Google API key not configured")
 		}
 		provider = providers.NewGeminiProvider(cfg.Providers.GoogleAPIKey, "")
+	case "ollama":
+		ollamaBaseURL := cfg.Providers.OllamaBaseURL
+		if ollamaBaseURL == "" {
+			ollamaBaseURL = "http://localhost:11434"
+		}
+		provider = providers.NewOllamaProvider(ollamaBaseURL)
 	default:
-		return fmt.Errorf("unknown provider: %s (supported: openai, anthropic, gemini)", providerName)
+		return fmt.Errorf("unknown provider: %s (supported: openai, anthropic, gemini, ollama)", providerName)
 	}
 
 	// Validate config
@@ -169,6 +175,8 @@ func getDefaultModel(provider string) string {
 		return "claude-3-haiku-20240307"
 	case "gemini":
 		return "gemini-2.0-flash"
+	case "ollama":
+		return "llama3.2"
 	default:
 		return ""
 	}

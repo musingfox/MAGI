@@ -434,5 +434,13 @@ func registerProviders(cfg *config.Config, factory *providers.Factory) error {
 		factory.Register("gemini", provider)
 	}
 
+
+	// Register Ollama if configured (or use default localhost)
+	ollamaBaseURL := cfg.Providers.OllamaBaseURL
+	if ollamaBaseURL == "" {
+		ollamaBaseURL = "http://localhost:11434"
+	}
+	provider := providers.NewOllamaProvider(ollamaBaseURL)
+	factory.Register("ollama", provider)
 	return nil
 }
