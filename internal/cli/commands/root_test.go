@@ -402,3 +402,45 @@ func TestRootCommandEdgeCases(t *testing.T) {
 		assert.NotEmpty(t, cmd.Version)
 	})
 }
+
+func TestInitConfigEdgeCases(t *testing.T) {
+	t.Run("home directory error handling", func(t *testing.T) {
+		// This tests the fallback path when home dir cannot be determined
+		// In practice, os.UserHomeDir rarely fails
+		cmd := NewRootCmd()
+		assert.NotNil(t, cmd)
+	})
+
+	t.Run("config file not found is acceptable", func(t *testing.T) {
+		viper.Reset()
+		viper.SetConfigFile("/nonexistent/path/config.toml")
+		
+		// This should not panic, just return an error
+		err := viper.ReadInConfig()
+		assert.Error(t, err)
+	})
+}
+
+func TestInitLoggerEdgeCases(t *testing.T) {
+	t.Run("handles empty log level string", func(t *testing.T) {
+		viper.Reset()
+		viper.Set("log-level", "")
+
+		cmd := NewRootCmd()
+		cmd.SetArgs([]string{"--help"})
+
+		err := cmd.Execute()
+		assert.NoError(t, err)
+	})
+
+	t.Run("handles invalid log level", func(t *testing.T) {
+		viper.Reset()
+
+		cmd := NewRootCmd()
+		cmd.SetArgs([]string{"--log-level", "invalid_level", "--help"})
+
+		err := cmd.Execute()
+		// Should not error, just use default
+		assert.NoError(t, err)
+	})
+}

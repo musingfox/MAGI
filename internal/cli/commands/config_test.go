@@ -81,3 +81,20 @@ func TestConfigInitEdgeCases(t *testing.T) {
 		assert.Error(t, err)
 	})
 }
+
+func TestConfigInitOutputFlag(t *testing.T) {
+	t.Run("respects output flag shorthand", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		outputPath := filepath.Join(tmpDir, "custom.toml")
+
+		cmd := NewConfigCmd()
+		cmd.SetArgs([]string{"init", "-o", outputPath})
+
+		err := cmd.Execute()
+		assert.NoError(t, err)
+
+		// Verify file was created at custom path
+		_, err = os.Stat(outputPath)
+		assert.NoError(t, err)
+	})
+}
