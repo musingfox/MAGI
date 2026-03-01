@@ -1,8 +1,14 @@
 # Config with secrets
 config.toml
 
-# Agent Workspace (ignore state, track templates and outputs)
-.agents/.state/
+# Agent Workspace
+.agents/
+
+# SDD plan guard
+.plan-guard/
+
+# Test coverage
+coverage.out
 
 # Common build artifacts
 node_modules/
