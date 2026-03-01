@@ -148,7 +148,7 @@ func TestEvalCommandExecution(t *testing.T) {
 			},
 		}
 
-		req, err := buildEvaluationRequest(cfg, "Test topic", 60*time.Second)
+		req, err := buildEvaluationRequest(cfg, "Test topic", 60*time.Second, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, "Test topic", req.Topic)
@@ -172,7 +172,7 @@ func TestEvalCommandExecution(t *testing.T) {
 			},
 		}
 
-		req, err := buildEvaluationRequest(cfg, "Test topic", 30*time.Second)
+		req, err := buildEvaluationRequest(cfg, "Test topic", 30*time.Second, nil)
 
 		require.NoError(t, err)
 		require.Len(t, req.Agents, 2)
@@ -192,7 +192,7 @@ func TestEvalCommandExecution(t *testing.T) {
 			Agents: []config.AgentConfig{},
 		}
 
-		_, err := buildEvaluationRequest(cfg, "Test topic", 30*time.Second)
+		_, err := buildEvaluationRequest(cfg, "Test topic", 30*time.Second, nil)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "no agents configured")
 	})

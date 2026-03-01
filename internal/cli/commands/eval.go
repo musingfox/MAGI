@@ -3,12 +3,15 @@ package commands
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"go.uber.org/zap"
 	"magi/internal/cli/output"
+	"magi/internal/cli/state"
 	"magi/pkg/config"
 	"magi/pkg/consensus"
 	"magi/pkg/core"
@@ -24,6 +27,16 @@ var (
 	evalMaxRounds          int
 	evalTimeout            time.Duration
 	evalDetail             bool
+
+	// Resume flags (NEW)
+	evalResume        bool
+	evalResumeContext string
+
+	// ContinuationConfig flags (NEW)
+	evalEnableContinuation  bool
+	evalMaxExtraRounds      int
+	evalMinConvergenceDelta float64
+	evalFocusOutliers       bool
 )
 
 // NewEvalCmd creates the eval command
@@ -35,7 +48,10 @@ func NewEvalCmd() *cobra.Command {
 
 The topic can be provided as a positional argument or via the --topic flag.
 Agent configurations are loaded from the config file, but can be overridden
-with command-line flags.`,
+with command-line flags.
+
+Resume functionality: Use --resume to continue a previous divergent evaluation.
+Add --context to provide additional clarification for agents.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: runEval,
 	}
@@ -48,22 +64,20 @@ with command-line flags.`,
 	cmd.Flags().DurationVar(&evalTimeout, "timeout", 60*time.Second, "timeout per agent")
 	cmd.Flags().BoolVarP(&evalDetail, "detail", "d", false, "show detailed output including full agent responses")
 
+	// Resume flags
+	cmd.Flags().BoolVar(&evalResume, "resume", false, "resume previous evaluation")
+	cmd.Flags().StringVar(&evalResumeContext, "context", "", "additional context for resumed evaluation (requires --resume)")
+
+	// ContinuationConfig flags
+	cmd.Flags().BoolVar(&evalEnableContinuation, "enable-continuation", false, "enable automatic divergence handling")
+	cmd.Flags().IntVar(&evalMaxExtraRounds, "max-extra-rounds", 3, "maximum extra rounds for divergence continuation")
+	cmd.Flags().Float64Var(&evalMinConvergenceDelta, "min-convergence-delta", 0.05, "minimum improvement to continue")
+	cmd.Flags().BoolVar(&evalFocusOutliers, "focus-outliers", false, "prioritize outlier concerns in continuation")
+
 	return cmd
 }
 
 func runEval(cmd *cobra.Command, args []string) error {
-	// Get topic from args or flag
-	topic := ""
-	if len(args) > 0 {
-		topic = args[0]
-	} else if evalTopic != "" {
-		topic = evalTopic
-	} else {
-		return fmt.Errorf("topic is required (provide as argument or use --topic flag)")
-	}
-
-	logger.Info("Starting evaluation", zap.String("topic", topic))
-
 	// Load configuration from viper
 	cfg, err := config.LoadConfigFromViper(viper.GetViper())
 	if err != nil {
@@ -74,6 +88,97 @@ func runEval(cmd *cobra.Command, args []string) error {
 	if err := config.ValidateConfig(cfg); err != nil {
 		return fmt.Errorf("invalid config: %w", err)
 	}
+
+	// Determine state directory
+	stateDir := cfg.Storage.StatePath
+	if stateDir == "" {
+		homeDir, err := os.UserHomeDir()
+		if err != nil {
+			stateDir = filepath.Join(".", ".magi", "state")
+		} else {
+			stateDir = filepath.Join(homeDir, ".magi", "state")
+		}
+	}
+
+	// Create state manager
+	stateManager := state.NewFileStateManager(stateDir)
+
+	// Get topic from args or flag
+	topic := ""
+	if len(args) > 0 {
+		topic = args[0]
+	} else if evalTopic != "" {
+		topic = evalTopic
+	}
+
+	// Resume logic
+	var resumeContext *core.ResumeContext
+	if evalResume {
+		// Load previous state
+		prevState, loadErr := stateManager.LoadState()
+		if loadErr != nil {
+			if loadErr == state.ErrNoState {
+				return fmt.Errorf("no evaluation state found\nHint: Run 'magi eval \"topic\"' first to create an evaluation")
+			} else if loadErr == state.ErrCorruptedState {
+				return fmt.Errorf("state file is corrupted\nHint: Delete %s and start fresh", filepath.Join(stateDir, state.DefaultStateFile))
+			} else if loadErr == state.ErrVersionMismatch {
+				return fmt.Errorf("state version mismatch\nHint: Delete %s and start fresh", filepath.Join(stateDir, state.DefaultStateFile))
+			}
+			return fmt.Errorf("failed to load state: %w", loadErr)
+		}
+
+		// Validate can resume
+		if prevState.LastResult.Status == core.StatusConsensus {
+			return fmt.Errorf("cannot resume - previous evaluation already reached consensus\nHint: Use 'magi eval \"new topic\"' to start a new evaluation")
+		}
+
+		// Use previous topic if not overridden
+		if topic == "" {
+			topic = prevState.Topic
+		} else if topic != prevState.Topic {
+			// Different topic provided - clear state and start fresh
+			logger.Info("Different topic provided, clearing previous state",
+				zap.String("previous", prevState.Topic),
+				zap.String("new", topic))
+			if err := stateManager.ClearState(); err != nil {
+				logger.Warn("Failed to clear state", zap.Error(err))
+			}
+			resumeContext = nil
+		} else {
+			// Build resume context
+			resumeContext = &core.ResumeContext{
+				PreviousResult:    prevState.LastResult,
+				PreviousTimeline:  prevState.Timeline,
+				PreviousRounds:    prevState.RoundHistory,
+				AdditionalContext: evalResumeContext,
+			}
+
+			logger.Info("Resuming previous evaluation",
+				zap.String("topic", topic),
+				zap.Int("previous_rounds", prevState.LastResult.DiscussionRounds),
+				zap.String("previous_status", string(prevState.LastResult.Status)))
+		}
+	} else {
+		// Not resuming
+		if evalResumeContext != "" {
+			logger.Warn("--context flag ignored without --resume")
+		}
+
+		// Require topic for new evaluation
+		if topic == "" {
+			return fmt.Errorf("topic is required (provide as argument or use --topic flag)")
+		}
+
+		// Clear any existing state when starting fresh
+		if stateManager.HasState() {
+			logger.Info("Clearing previous state for new evaluation")
+			if err := stateManager.ClearState(); err != nil {
+				logger.Warn("Failed to clear state", zap.Error(err))
+			}
+		}
+	}
+
+	logger.Info("Starting evaluation", zap.String("topic", topic))
 
 	// Register providers
 	factory := providers.NewFactory()
@@ -91,7 +196,7 @@ func runEval(cmd *cobra.Command, args []string) error {
 
 	// Build evaluation request
 	ctx := context.Background()
-	req, err := buildEvaluationRequest(cfg, topic, evalTimeout)
+	req, err := buildEvaluationRequest(cfg, topic, evalTimeout, resumeContext)
 	if err != nil {
 		return fmt.Errorf("failed to build evaluation request: %w", err)
 	}
@@ -111,6 +216,24 @@ func runEval(cmd *cobra.Command, args []string) error {
 	result, err := orchestrator.Evaluate(ctx, req)
 	if err != nil {
 		return fmt.Errorf("evaluation failed: %w", err)
+	}
+
+	// Save state if divergent
+	if result.Status == core.StatusDivergent {
+		evalState := buildStateFromResult(result, cfg, evalTimeout)
+		if saveErr := stateManager.SaveState(evalState); saveErr != nil {
+			logger.Warn("Failed to save state", zap.Error(saveErr))
+		} else {
+			logger.Info("State saved for future resume",
+				zap.String("file", filepath.Join(stateDir, state.DefaultStateFile)))
+		}
+	} else if result.Status == core.StatusConsensus {
+		// Clear state on consensus
+		if stateManager.HasState() {
+			if clearErr := stateManager.ClearState(); clearErr != nil {
+				logger.Warn("Failed to clear state", zap.Error(clearErr))
+			}
+		}
 	}
 
 	// Output result using formatter
@@ -142,7 +265,7 @@ func runEval(cmd *cobra.Command, args []string) error {
 }
 
 // buildEvaluationRequest constructs an evaluation request from config and flags
-func buildEvaluationRequest(cfg *config.Config, topic string, timeout time.Duration) (core.EvaluationRequest, error) {
+func buildEvaluationRequest(cfg *config.Config, topic string, timeout time.Duration, resumeCtx *core.ResumeContext) (core.EvaluationRequest, error) {
 	// Convert config agents to core.AgentConfig
 	agents := make([]core.AgentConfig, 0, len(cfg.Agents))
 	maxAgents := evalAgents
@@ -167,6 +290,17 @@ func buildEvaluationRequest(cfg *config.Config, topic string, timeout time.Durat
 		return core.EvaluationRequest{}, fmt.Errorf("no agents configured")
 	}
 
+	// Build continuation config
+	var continuationConfig *core.ContinuationConfig
+	if evalEnableContinuation || evalResume {
+		continuationConfig = &core.ContinuationConfig{
+			EnableDivergenceHandling: true,
+			MaxExtraRounds:           evalMaxExtraRounds,
+			MinConvergenceDelta:      evalMinConvergenceDelta,
+			FocusOnOutliers:          evalFocusOutliers,
+		}
+	}
+
 	return core.EvaluationRequest{
 		Topic:               topic,
 		Agents:              agents,
@@ -174,7 +308,38 @@ func buildEvaluationRequest(cfg *config.Config, topic string, timeout time.Durat
 		ConsensusThreshold:  evalConsensusThreshold,
 		MaxDiscussionRounds: evalMaxRounds,
 		Timeout:             timeout,
+		ContinuationConfig:  continuationConfig,
+		ResumeContext:       resumeCtx,
 	}, nil
+}
+
+// buildStateFromResult creates EvaluationState from result
+func buildStateFromResult(result *core.EvaluationResult, cfg *config.Config, timeout time.Duration) *state.EvaluationState {
+	// Convert core.AgentConfig to config.AgentConfig for state
+	agents := make([]core.AgentConfig, 0, len(cfg.Agents))
+	for _, agent := range cfg.Agents {
+		agents = append(agents, core.AgentConfig{
+			Name:         agent.Name,
+			Provider:     agent.Provider,
+			Model:        agent.Model,
+			SystemPrompt: agent.SystemPrompt,
+			Temperature:  agent.Temperature,
+		})
+	}
+
+	return &state.EvaluationState{
+		Version:             state.StateVersion,
+		SavedAt:             time.Now(),
+		Topic:               result.Topic,
+		Agents:              agents,
+		ConsensusStrategy:   cfg.Consensus.Strategy,
+		ConsensusThreshold:  evalConsensusThreshold,
+		MaxDiscussionRounds: evalMaxRounds,
+		Timeout:             timeout,
+		LastResult:          result,
+		Timeline:            result.Timeline,
+		RoundHistory:        result.RoundHistory,
+	}
 }
 
 func contains(slice []string, item string) bool {

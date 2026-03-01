@@ -60,6 +60,7 @@ type StorageConfig struct {
 	CacheBackend string `toml:"cache_backend" mapstructure:"cache_backend"` // memory | sqlite
 	CacheTTL     int    `toml:"cache_ttl" mapstructure:"cache_ttl"`         // seconds
 	SQLitePath   string `toml:"sqlite_path" mapstructure:"sqlite_path"`
+	StatePath    string `toml:"state_path" mapstructure:"state_path"` // NEW: directory for evaluation state files
 }
 
 // LoggingConfig contains logging settings

@@ -1,1289 +1,916 @@
-# Architecture: MAGI M3.5 Core Enhancement
+# Architecture Design: Phase 1 - Resume Flag
 
-**Task**: Agent Communication Observability + Divergent State Continuation + Enriched Context
-**Complexity Estimate**: 13 (Fibonacci)
-**Files Involved**: 12 files (6 new + 6 modified)
-
-## Requirements Summary
-
-This enhancement addresses three critical gaps in the current MAGI M3 consensus system:
-
-1. **Lost Data Problem**: Discussion round history is discarded; only final responses retained
-2. **Unused Rich Data**: Confidence, Concerns, Alternatives fields are captured but never utilized
-3. **Weak Continuation Logic**: PartialConsensus and Divergent states receive identical treatment
-
-The solution introduces:
-- **Observable event stream** tracking per-agent, per-round evolution
-- **Divergence-aware continuation** with enriched feedback loops
-- **Personalized agent context** including position history and peer analysis
-
-All changes maintain **100% backward compatibility** with the existing 328 test suite.
+**Date**: 2026-02-21
+**Status**: Design Complete
+**Complexity**: Fibonacci 5 (Medium)
 
 ---
 
-## API Contracts
+## Executive Summary
 
-### New Types: Observability Layer
+This architecture implements state persistence and resume functionality for MAGI CLI evaluations. The design follows Contract-First principles with clear separation of concerns across three new modules:
 
-```go
-// pkg/core/observation.go
+1. **State Persistence Layer** (`internal/cli/state/`)
+2. **Resume Logic in Orchestrator** (`pkg/core/orchestrator.go`)
+3. **CLI Flag Extensions** (`internal/cli/commands/eval.go`)
 
-package core
+### Key Design Decisions
 
-import "time"
-
-// AgentObservation tracks a single agent's response in a specific round
-type AgentObservation struct {
-	Round          int                     `json:"round"`           // 0 = initial, 1+ = discussion rounds
-	AgentName      string                  `json:"agent_name"`
-	Timestamp      time.Time               `json:"timestamp"`
-	ExecutionTime  time.Duration           `json:"execution_time"`
-	Conclusion     string                  `json:"conclusion"`
-	Confidence     float64                 `json:"confidence"`
-	Reasoning      []string                `json:"reasoning"`
-	Concerns       []string                `json:"concerns,omitempty"`
-	Alternatives   []string                `json:"alternatives,omitempty"`
-	PositionChange *PositionChange         `json:"position_change,omitempty"` // nil for round 0
-	Error          string                  `json:"error,omitempty"`
-}
-
-// PositionChange tracks how an agent's position evolved from previous round
-type PositionChange struct {
-	PreviousConclusion string  `json:"previous_conclusion"`
-	CurrentConclusion  string  `json:"current_conclusion"`
-	Changed            bool    `json:"changed"`
-	ConfidenceDelta    float64 `json:"confidence_delta"` // current - previous
-}
-
-// ConsensusEvolution tracks how consensus status changed across rounds
-type ConsensusEvolution struct {
-	Round              int             `json:"round"`
-	Status             ConsensusStatus `json:"status"`
-	Confidence         float64         `json:"confidence"`
-	AgreementRatio     float64         `json:"agreement_ratio"` // % agreeing with majority
-	OutlierCount       int             `json:"outlier_count"`
-	MajorityPosition   string          `json:"majority_position"`
-	ConvergenceTrend   string          `json:"convergence_trend"` // "improving", "stalling", "diverging"
-}
-
-// ObservationTimeline contains the complete observable history of an evaluation
-type ObservationTimeline struct {
-	Observations       []AgentObservation   `json:"observations"`
-	ConsensusHistory   []ConsensusEvolution `json:"consensus_history"`
-	PositionChanges    map[string][]PositionChange `json:"position_changes"` // agentName -> changes
-	ConvergenceMetrics *ConvergenceMetrics  `json:"convergence_metrics"`
-}
-
-// ConvergenceMetrics quantifies how discussion evolved toward consensus
-type ConvergenceMetrics struct {
-	InitialAgreementRatio float64 `json:"initial_agreement_ratio"`
-	FinalAgreementRatio   float64 `json:"final_agreement_ratio"`
-	AgreementDelta        float64 `json:"agreement_delta"` // final - initial
-	AgentsConverged       int     `json:"agents_converged"` // # agents who changed to majority
-	AgentsDiverged        int     `json:"agents_diverged"`  // # agents who changed away from majority
-	RoundsToConverge      int     `json:"rounds_to_converge"` // -1 if never reached
-}
-```
-
-### Modified Types: Enhanced Results
-
-```go
-// pkg/core/models.go (MODIFICATIONS)
-
-// EvaluationResult - ADD new fields (backward compatible via zero values)
-type EvaluationResult struct {
-	ID                     string                `json:"id"`
-	Topic                  string                `json:"topic"`
-	AgentResponses         []AgentResponse       `json:"agent_responses"`
-	ConsensusResult        *ConsensusResult      `json:"consensus_result"`
-	DiscussionRounds       int                   `json:"discussion_rounds"`
-	TotalTime              time.Duration         `json:"total_time"`
-	ClarificationNeeded    bool                  `json:"clarification_needed"`
-	ClarificationQuestions []string              `json:"clarification_questions,omitempty"`
-	FinalConclusion        string                `json:"final_conclusion,omitempty"`
-	Status                 EvaluationStatusType  `json:"status"`
-
-	// NEW: Observability data (nil for backward compat)
-	Timeline               *ObservationTimeline  `json:"timeline,omitempty"`
-
-	// NEW: Per-round snapshots (empty for backward compat)
-	RoundHistory           []DiscussionRoundSnapshot `json:"round_history,omitempty"`
-}
-
-// DiscussionRoundSnapshot captures state of one discussion round
-type DiscussionRoundSnapshot struct {
-	RoundNumber     int               `json:"round_number"`
-	Responses       []AgentResponse   `json:"responses"`
-	ConsensusResult *ConsensusResult  `json:"consensus_result"`
-	StartTime       time.Time         `json:"start_time"`
-	EndTime         time.Time         `json:"end_time"`
-}
-
-// ConsensusResult - ADD convergence guidance fields
-type ConsensusResult struct {
-	Status           ConsensusStatus `json:"status"`
-	Confidence       float64         `json:"confidence"`
-	MajorityPosition string          `json:"majority_position,omitempty"`
-	AgreementPoints  []string        `json:"agreement_points"`
-	DivergentPoints  []string        `json:"divergent_points"`
-	OutlierAgents    []string        `json:"outlier_agents,omitempty"`
-	Reasoning        string          `json:"reasoning"`
-
-	// NEW: Divergence continuation metadata (empty for backward compat)
-	DivergenceAnalysis *DivergenceAnalysis `json:"divergence_analysis,omitempty"`
-}
-
-// DivergenceAnalysis provides structured insight for continuation
-type DivergenceAnalysis struct {
-	MinorityPositions []MinorityPosition `json:"minority_positions"`
-	AgreementRatio    float64            `json:"agreement_ratio"`
-	ConfidenceSpread  float64            `json:"confidence_spread"` // max - min confidence
-	SuggestedFocus    []string           `json:"suggested_focus"`   // key points to address
-}
-
-// MinorityPosition represents a dissenting view
-type MinorityPosition struct {
-	Position     string   `json:"position"`
-	AgentNames   []string `json:"agent_names"`
-	Concerns     []string `json:"concerns"`
-	Alternatives []string `json:"alternatives"`
-}
-```
+| Decision | Choice | Rationale |
+|----------|--------|-----------|
+| State Format | JSON | Human-readable, debuggable, standard |
+| State Location | `~/.magi/state/` | Configurable via StorageConfig, user-scoped |
+| State Lifecycle | Auto-save on divergent | No user intervention needed |
+| Resume Strategy | Inject ResumeContext into orchestrator | Minimal invasive change |
+| Backward Compat | New optional flags | Zero breaking changes |
 
 ---
 
-## Architecture Diagram
+## 1. API Contracts
+
+### 1.1 State Persistence Module
+
+**Location**: `internal/cli/state/state.go`
+
+```go
+// EvaluationState represents persisted evaluation state
+type EvaluationState struct {
+    Version             string                       `json:"version"`              // "1.0"
+    SavedAt             time.Time                    `json:"saved_at"`
+    Topic               string                       `json:"topic"`
+    Agents              []core.AgentConfig           `json:"agents"`
+    ConsensusStrategy   string                       `json:"consensus_strategy"`
+    ConsensusThreshold  float64                      `json:"consensus_threshold"`
+    MaxDiscussionRounds int                          `json:"max_discussion_rounds"`
+    Timeout             time.Duration                `json:"timeout"`
+
+    // Evaluation results
+    LastResult          *core.EvaluationResult       `json:"last_result"`
+    Timeline            *core.ObservationTimeline    `json:"timeline"`
+    RoundHistory        []core.DiscussionRoundSnapshot `json:"round_history"`
+
+    // Resume context (optional)
+    AdditionalContext   string                       `json:"additional_context,omitempty"`
+}
+
+// StateManager handles state persistence operations
+type StateManager interface {
+    // SaveState persists evaluation state to disk
+    SaveState(state *EvaluationState) error
+
+    // LoadState retrieves the latest evaluation state
+    LoadState() (*EvaluationState, error)
+
+    // ClearState deletes persisted state
+    ClearState() error
+
+    // HasState checks if valid state exists
+    HasState() bool
+
+    // ValidateState checks state integrity
+    ValidateState(state *EvaluationState) error
+}
+
+// FileStateManager implements StateManager using JSON files
+type FileStateManager struct {
+    stateDir  string
+    stateFile string
+}
+
+// NewFileStateManager creates a new file-based state manager
+// stateDir: directory for state files (default: ~/.magi/state/)
+// Returns: StateManager instance
+func NewFileStateManager(stateDir string) StateManager
+```
+
+**Contract Lock**:
+- Input: `EvaluationState` struct with complete evaluation context
+- Output: Error if save/load fails, nil on success
+- Side effects: Creates `~/.magi/state/latest.json`
+- Error conditions:
+  - Directory not writable → return PermissionError
+  - JSON marshal fails → return SerializationError
+  - State version mismatch → return VersionError
+  - Corrupted JSON → return CorruptedStateError
+
+---
+
+### 1.2 Resume Context in Core Models
+
+**Location**: `pkg/core/models.go`
+
+**Contract**: Add new field to `EvaluationRequest`:
+
+```go
+type EvaluationRequest struct {
+    // ... existing fields ...
+
+    // ResumeContext (NEW): Optional context for resuming evaluation
+    ResumeContext       *ResumeContext      `json:"resume_context,omitempty"`
+}
+
+// ResumeContext provides state for resuming an evaluation
+type ResumeContext struct {
+    // PreviousResult: the last evaluation result (must be divergent)
+    PreviousResult      *EvaluationResult   `json:"previous_result"`
+
+    // PreviousTimeline: observation history from previous run
+    PreviousTimeline    *ObservationTimeline `json:"previous_timeline"`
+
+    // PreviousRounds: discussion round snapshots
+    PreviousRounds      []DiscussionRoundSnapshot `json:"previous_rounds"`
+
+    // AdditionalContext: user-provided clarification for agents
+    AdditionalContext   string              `json:"additional_context,omitempty"`
+}
+```
+
+**Contract Lock**:
+- Input: `ResumeContext` with previous state
+- Output: Orchestrator uses this to continue evaluation
+- Validation:
+  - `PreviousResult.Status` must be `StatusDivergent` or `StatusConsensus` (partial)
+  - `PreviousTimeline` must not be nil
+  - At least one round in `PreviousRounds`
+
+---
+
+### 1.3 CLI Command Extensions
+
+**Location**: `internal/cli/commands/eval.go`
+
+**New Flags**:
+
+```go
+var (
+    // Existing flags...
+
+    // Resume flags (NEW)
+    evalResume              bool
+    evalResumeContext       string
+
+    // ContinuationConfig flags (NEW)
+    evalEnableContinuation  bool
+    evalMaxExtraRounds      int
+    evalMinConvergenceDelta float64
+    evalFocusOutliers       bool
+)
+```
+
+**Contract**:
+- `--resume`: Load state and continue evaluation (boolean)
+- `--context`: Additional user context for resumed evaluation (string)
+- `--enable-continuation`: Enable automatic divergence handling (boolean)
+- `--max-extra-rounds`: Maximum extra rounds beyond MaxDiscussionRounds (int, default: 3)
+- `--min-convergence-delta`: Minimum improvement to continue (float64, default: 0.05)
+- `--focus-outliers`: Prioritize outlier concerns in continuation (boolean)
+
+**Mutual Exclusivity**:
+- If `--resume` is provided with `--topic`, clear state and start fresh
+- If `--resume` is provided without existing state, return error
+- `--context` requires `--resume`, otherwise ignored with warning
+
+---
+
+## 2. Architecture Diagram
 
 ```mermaid
 graph TB
-    subgraph "Orchestrator (9 Phases)"
-        Init[Phase 1-4: Init + Validate + Execute]
-        Consensus[Phase 5-6: Consensus Detection]
-        Discussion[Phase 7-8: Discussion Loop]
-        Finalize[Phase 9: Finalize + Generate Clarifications]
-    end
+    CLI[CLI eval command]
+    SM[StateManager]
+    Orch[Orchestrator]
+    State[(State File<br/>~/.magi/state/latest.json)]
 
-    subgraph "Enhancement 1: Observation System"
-        Observer[ObservationRecorder]
-        Timeline[ObservationTimeline]
-        Metrics[ConvergenceMetrics]
-    end
+    CLI -->|1. Check --resume flag| SM
+    SM -->|2a. LoadState if resume| State
+    SM -->|2b. Return EvaluationState| CLI
+    CLI -->|3. Build EvaluationRequest<br/>with ResumeContext| Orch
+    Orch -->|4. Phase 0.5: Resume Detection| ResumeHandler{Has ResumeContext?}
+    ResumeHandler -->|Yes| ContinueEval[Continue from<br/>previous round]
+    ResumeHandler -->|No| NormalEval[Normal evaluation<br/>from scratch]
+    ContinueEval -->|5. Execute with<br/>focused context| AgentPool
+    NormalEval -->|5. Execute initial| AgentPool
+    AgentPool -->|6. Responses| Consensus[Consensus Detection]
+    Consensus -->|7. Result| Orch
+    Orch -->|8. Return EvaluationResult| CLI
+    CLI -->|9a. SaveState if divergent| SM
+    SM -->|9b. Persist| State
+    CLI -->|10. Format output| User
 
-    subgraph "Enhancement 2: Divergence Handler"
-        DivAnalyzer[DivergenceAnalyzer]
-        Continuator[DivergenceContinuator]
-        FocusBuilder[FocusedContextBuilder]
-    end
-
-    subgraph "Enhancement 3: Rich Context Builder"
-        CtxEnricher[ContextEnricher]
-        PersonalCtx[PersonalizedContextBuilder]
-        ConsensusSum[ConsensusSummarizer]
-    end
-
-    Init --> Consensus
-    Consensus --> Observer
-    Observer --> Timeline
-
-    Consensus --> DivAnalyzer
-    DivAnalyzer -->|PartialConsensus/Divergent| Continuator
-    Continuator --> FocusBuilder
-
-    Discussion --> Observer
-    Discussion --> CtxEnricher
-    CtxEnricher --> PersonalCtx
-    PersonalCtx --> ConsensusSum
-
-    Observer --> Metrics
-    FocusBuilder --> PersonalCtx
-
-    Discussion --> Finalize
-    Finalize --> Timeline
-
-    style Observer fill:#9f9,stroke:#333
-    style DivAnalyzer fill:#f99,stroke:#333
-    style CtxEnricher fill:#99f,stroke:#333
-```
-
-### Data Flow: Observable Timeline Construction
-
-```mermaid
-sequenceDiagram
-    participant O as Orchestrator
-    participant AP as AgentPool
-    participant Obs as ObservationRecorder
-    participant TL as Timeline
-
-    O->>AP: ExecuteParallel(round=0)
-    AP-->>O: []AgentResponse
-    O->>Obs: RecordRound(0, responses)
-    Obs->>TL: Add AgentObservations
-
-    loop Discussion Rounds
-        O->>AP: ExecuteParallel(round=N, enrichedContext)
-        AP-->>O: []AgentResponse
-        O->>Obs: RecordRound(N, responses)
-        Obs->>Obs: DetectPositionChanges(prev, current)
-        Obs->>TL: Add AgentObservations + PositionChanges
-        Obs->>TL: Add ConsensusEvolution
-    end
-
-    O->>Obs: Finalize()
-    Obs->>TL: Calculate ConvergenceMetrics
-    Obs-->>O: ObservationTimeline
+    style ResumeHandler fill:#ff9,stroke:#f66,stroke-width:2px
+    style State fill:#9cf,stroke:#06f,stroke-width:2px
 ```
 
 ---
 
-## Technical Decisions
+## 3. Technical Decisions
 
-### Decision 1: Zero-Value Backward Compatibility
-**Decision**: All new fields use pointer types or empty slices as zero values
+### 3.1 State File Location
+
+**Decision**: `~/.magi/state/latest.json` (configurable via `StorageConfig.StatePath`)
+
+**Trade-offs**:
+- ✅ User-scoped, no permission issues
+- ✅ Easy to inspect and debug
+- ✅ Configurable for CI/testing
+- ❌ Single state file (concurrent evals will conflict)
+- ❌ No history tracking (future enhancement)
+
+**Mitigation**:
+- Phase 1: Single state file, document limitation
+- Future: Implement state history with `{timestamp}.json` files
+
+---
+
+### 3.2 State Auto-Save Trigger
+
+**Decision**: Auto-save when `Status == StatusDivergent`
+
 **Rationale**:
-- Existing tests marshal/unmarshal results; adding nil/empty fields causes no breakage
-- `*ObservationTimeline` is nil if observability disabled → existing JSON output unchanged
-- `[]DiscussionRoundSnapshot` empty when discussion not used → existing tests pass
-**Alternatives Considered**:
-- Feature flags: Rejected (adds complexity, reduces discoverability)
-- V2 result struct: Rejected (breaks type compatibility, requires migration)
-
-### Decision 2: Observer Pattern for Data Collection
-**Decision**: Introduce `ObservationRecorder` as stateful aggregator during evaluation
-**Rationale**:
-- Orchestrator already has complex 9-phase flow; injecting observation calls is cleaner than refactoring
-- Recorder maintains round-to-round state (previous responses) without polluting Orchestrator
-- Can be disabled (nil check) for performance-sensitive scenarios
-**Alternatives Considered**:
-- Event bus: Rejected (overkill, adds async complexity)
-- Inline tracking in Orchestrator: Rejected (violates SRP, harder to test)
-
-### Decision 3: Divergence Continuation as Opt-In Enhancement
-**Decision**: `DivergenceContinuator` runs additional rounds only when explicitly configured
-**Rationale**:
-- Default behavior unchanged: PartialConsensus/Divergent → generate clarifications and exit
-- New config flag `ContinuationConfig.EnableDivergenceHandling` gates the feature
-- Graceful degradation if disabled: existing 3-round max applies
-**Alternatives Considered**:
-- Always-on continuation: Rejected (breaks existing timeout assumptions)
-- Separate API endpoint: Rejected (splits user experience)
-
-### Decision 4: Personalized Context via Template System
-**Decision**: Use text/template for agent-specific context injection
-**Rationale**:
-- Each agent gets "You previously said X" context without hardcoding format
-- Template data includes: own history, peer summaries, consensus analysis
-- Testable via golden file tests
-**Alternatives Considered**:
-- String concatenation: Rejected (unmaintainable, hard to read)
-- Structured JSON context: Rejected (LLMs parse natural language better than JSON)
-
-### Decision 5: Three-Stage Implementation Strategy
-**Decision**: Stage 1 (Observability), Stage 2 (Divergence), Stage 3 (Rich Context)
-**Rationale**:
-- Each stage independently valuable and testable
-- Stage 1 required for Stages 2/3 (timeline data feeds context)
-- Allows early user feedback on observability UX before continuation logic
-**Alternatives Considered**:
-- Single big-bang release: Rejected (risky, hard to debug failures)
-- Feature branches per enhancement: Rejected (merge conflicts, integration delays)
-
----
-
-## Implementation Plan
-
-### Stage 1: Observability Layer (Files: 4 new, 2 modified)
-
-**Goal**: Capture and preserve complete discussion history without changing evaluation logic.
-
-#### Files to Create
-
-##### 1. `pkg/core/observation.go`
-- **Purpose**: Define observation data structures
-- **Exports**:
-  - `AgentObservation`, `PositionChange`, `ConsensusEvolution`
-  - `ObservationTimeline`, `ConvergenceMetrics`
-- **Dependencies**: `time`, `pkg/core` (models.go)
-- **Lines**: ~120
-
-##### 2. `pkg/core/observer.go`
-- **Purpose**: Implement observation recording logic
-- **Exports**:
-  - `ObservationRecorder` struct
-  - `NewObservationRecorder()`
-  - `RecordRound()`, `Finalize()`, `GetTimeline()`
-- **Dependencies**: `pkg/core/observation.go`, `pkg/core/models.go`
-- **Lines**: ~200
-
-##### 3. `pkg/core/observer_test.go`
-- **Purpose**: Unit tests for observer
-- **Test Cases**:
-  - TestRecordInitialRound
-  - TestRecordDiscussionRound
-  - TestDetectPositionChanges
-  - TestCalculateConvergenceMetrics
-  - TestEmptyObservation
-- **Lines**: ~250
-
-##### 4. `pkg/core/convergence.go`
-- **Purpose**: Convergence metrics calculation
-- **Exports**:
-  - `CalculateConvergenceMetrics(timeline) *ConvergenceMetrics`
-  - `DetectConvergenceTrend(prev, current ConsensusEvolution) string`
-- **Dependencies**: `pkg/core/observation.go`
-- **Lines**: ~100
-
-#### Files to Modify
-
-##### 5. `pkg/core/models.go`
-- **Changes**: Add new fields to `EvaluationResult` and `ConsensusResult`
-- **Location**:
-  - Line 42-54: Add `Timeline *ObservationTimeline`, `RoundHistory []DiscussionRoundSnapshot`
-  - Line 102-111: Add `DivergenceAnalysis *DivergenceAnalysis`
-- **New Types**: `DiscussionRoundSnapshot`, `DivergenceAnalysis`, `MinorityPosition`
-- **Impact**: Zero-value compatible, no test changes required
-- **Lines Changed**: +35 lines
-
-##### 6. `pkg/core/orchestrator.go`
-- **Changes**: Inject observer into evaluation flow
-- **Location**:
-  - Line 92-94: Initialize `ObservationRecorder` after evaluationID creation
-  - Line 156-159: Call `recorder.RecordRound(0, validResponses, nil)` after initial execution
-  - Line 258-263: Call `recorder.RecordRound(roundNum, newResponses, consensusResult)` in discussion loop (via DiscussionManager)
-  - Line 294-304: Call `recorder.Finalize()` and attach `result.Timeline = recorder.GetTimeline()`
-- **Impact**: Observer injection is nil-safe; existing tests see nil timeline
-- **Lines Changed**: +8 lines (4 injection points)
-
-**Stage 1 Test Strategy**:
-- Unit tests for `ObservationRecorder` (observer_test.go)
-- Integration test: Run existing `orchestrator_integration_test.go`, verify `Timeline != nil`
-- Regression: Run full suite (`go test ./...`), expect 328 passes
-
----
-
-### Stage 2: Divergence Continuation (Files: 2 new, 3 modified)
-
-**Goal**: Automatically continue discussion when PartialConsensus/Divergent detected.
-
-#### Files to Create
-
-##### 7. `pkg/core/divergence.go`
-- **Purpose**: Divergence analysis and continuation logic
-- **Exports**:
-  - `DivergenceAnalyzer` struct
-  - `AnalyzeDivergence(responses, consensus) *DivergenceAnalysis`
-  - `DivergenceContinuator` struct
-  - `ShouldContinue(consensus, round) bool`
-  - `ContinuationConfig` struct (MaxExtraRounds, MinConvergenceDelta)
-- **Dependencies**: `pkg/core/models.go`, `pkg/core/observation.go`
-- **Lines**: ~180
-
-##### 8. `pkg/core/divergence_test.go`
-- **Purpose**: Unit tests for divergence handling
-- **Test Cases**:
-  - TestAnalyzeDivergence_PartialConsensus
-  - TestAnalyzeDivergence_Divergent
-  - TestShouldContinue_ConvergenceImproving
-  - TestShouldContinue_Stalling
-  - TestShouldContinue_MaxRoundsExceeded
-- **Lines**: ~200
-
-#### Files to Modify
-
-##### 9. `pkg/core/models.go`
-- **Changes**: Add `ContinuationConfig` to `EvaluationRequest`
-- **Location**: Line 21-29, add field `ContinuationConfig *ContinuationConfig`
-- **New Type**:
-  ```go
-  type ContinuationConfig struct {
-      EnableDivergenceHandling bool    // default false (backward compat)
-      MaxExtraRounds           int     // beyond MaxDiscussionRounds
-      MinConvergenceDelta      float64 // minimum improvement to continue
-      FocusOnOutliers          bool    // prioritize outlier concerns
-  }
-  ```
-- **Impact**: Nil pointer = disabled, existing behavior preserved
-- **Lines Changed**: +12 lines
-
-##### 10. `pkg/core/orchestrator.go`
-- **Changes**: Add divergence continuation loop after initial discussion
-- **Location**: Line 287-315 (between Phase 8 discussion and Phase 9 finalization)
-- **Pseudocode**:
-  ```pseudocode
-  // After initial discussion rounds (line 288)
-  if req.ContinuationConfig != nil && req.ContinuationConfig.EnableDivergenceHandling {
-      analyzer := NewDivergenceAnalyzer()
-      continuator := NewDivergenceContinuator(req.ContinuationConfig)
-
-      for continuator.ShouldContinue(finalConsensus, discussionRounds) {
-          // Build focused context highlighting divergent points
-          focusedContext := buildFocusedContext(finalConsensus.DivergenceAnalysis)
-
-          // Run one more round
-          agentPool := NewAgentPool(req.Agents, factory, timeout)
-          newResponses := agentPool.ExecuteParallel(ctx, focusedContext)
-
-          // Detect consensus
-          newConsensus := consensusEngine.DetectConsensus(ctx, newResponses)
-
-          // Record observation
-          recorder.RecordRound(discussionRounds+1, newResponses, newConsensus)
-
-          // Update state
-          finalConsensus = newConsensus
-          finalResponses = newResponses
-          discussionRounds++
-
-          // Check convergence
-          if newConsensus.Status == ConsensusReached {
-              break
-          }
-      }
-  }
-  ```
-- **Impact**: Only runs if `ContinuationConfig != nil`, existing tests unaffected
-- **Lines Changed**: +30 lines
-
-##### 11. `pkg/consensus/structured.go`
-- **Changes**: Populate `DivergenceAnalysis` when status != ConsensusReached
-- **Location**: Line 108-116 (before returning ConsensusResult)
-- **Pseudocode**:
-  ```pseudocode
-  // After Phase 7: Identify outliers (line 102)
-  var divergenceAnalysis *DivergenceAnalysis
-  if status != ConsensusReached {
-      divergenceAnalysis = &DivergenceAnalysis{
-          MinorityPositions: buildMinorityPositions(responses, outliers),
-          AgreementRatio:    agreementRatio,
-          ConfidenceSpread:  maxConfidence - minConfidence,
-          SuggestedFocus:    extractTopDivergentPoints(divergentPoints, 3),
-      }
-  }
-
-  return &ConsensusResult{
-      // existing fields...
-      DivergenceAnalysis: divergenceAnalysis,
-  }
-  ```
-- **Impact**: Adds analysis data to result; backward compatible (nil for consensus)
-- **Lines Changed**: +15 lines
-
-**Stage 2 Test Strategy**:
-- Unit tests for `DivergenceAnalyzer` and `DivergenceContinuator`
-- Integration test: Enable `ContinuationConfig`, verify extra rounds triggered
-- Regression: Verify existing tests (without ContinuationConfig) still pass
-
----
-
-### Stage 3: Enriched Context Builder (Files: 2 new, 3 modified)
-
-**Goal**: Provide agents with personalized, rich context including their own history and peer analysis.
-
-#### Files to Create
-
-##### 12. `pkg/discussion/enriched_context.go`
-- **Purpose**: Build personalized discussion context for each agent
-- **Exports**:
-  - `EnrichedContextBuilder` struct
-  - `BuildEnrichedContext(agentName, topic, timeline, consensus) string`
-  - `contextTemplate` (text/template)
-- **Dependencies**: `pkg/core/observation.go`, `pkg/discussion/context.go`, `text/template`
-- **Lines**: ~150
-
-##### 13. `pkg/discussion/enriched_context_test.go`
-- **Purpose**: Unit tests for enriched context
-- **Test Cases**:
-  - TestBuildEnrichedContext_InitialRound
-  - TestBuildEnrichedContext_WithHistory
-  - TestBuildEnrichedContext_PositionChanged
-  - TestBuildEnrichedContext_Outlier
-  - TestContextTemplate_GoldenFile
-- **Lines**: ~180
-
-#### Files to Modify
-
-##### 14. `pkg/discussion/context.go`
-- **Changes**: Add `BuildEnrichedContextPerAgent()` function
-- **Location**: After line 36 (end of BuildDiscussionContext)
-- **New Function**:
-  ```go
-  // BuildEnrichedContextPerAgent builds personalized context for each agent
-  // Returns map[agentName]context
-  func BuildEnrichedContextPerAgent(
-      agentNames []string,
-      topic string,
-      timeline *core.ObservationTimeline,
-      consensus *core.ConsensusResult,
-  ) map[string]string {
-      if timeline == nil {
-          // Fallback to uniform context
-          uniformContext := BuildDiscussionContext(getLatestResponses(timeline), topic)
-          result := make(map[string]string)
-          for _, name := range agentNames {
-              result[name] = uniformContext
-          }
-          return result
-      }
-
-      builder := NewEnrichedContextBuilder()
-      contexts := make(map[string]string)
-      for _, name := range agentNames {
-          contexts[name] = builder.BuildEnrichedContext(name, topic, timeline, consensus)
-      }
-      return contexts
-  }
-  ```
-- **Impact**: Existing `BuildDiscussionContext` unchanged, new function is additive
-- **Lines Changed**: +25 lines
-
-##### 15. `pkg/discussion/manager.go`
-- **Changes**: Use enriched context when timeline available
-- **Location**: Line 86 (replacing BuildDiscussionContext call)
-- **Pseudocode**:
-  ```pseudocode
-  // Phase 2: Build discussion context (line 86)
-  var discussionContexts map[string]string
-
-  // Check if we have timeline data (from orchestrator)
-  if timeline := getTimelineFromContext(ctx); timeline != nil {
-      agentNames := extractAgentNames(req.Agents)
-      discussionContexts = BuildEnrichedContextPerAgent(
-          agentNames,
-          req.Topic,
-          timeline,
-          currentConsensus, // from previous round
-      )
-  } else {
-      // Fallback to uniform context (backward compat)
-      uniformContext := BuildDiscussionContext(currentResponses, req.Topic)
-      discussionContexts = make(map[string]string)
-      for _, agent := range req.Agents {
-          discussionContexts[agent.Name] = uniformContext
-      }
-  }
-
-  // Phase 3: Re-evaluate with enriched context (line 89)
-  agentPool := core.NewAgentPool(req.Agents, m.factory, defaultTimeout)
-  newResponses := agentPool.ExecuteParallelWithContextMap(ctx, discussionContexts)
-  ```
-- **Impact**: Requires new AgentPool method `ExecuteParallelWithContextMap`
-- **Lines Changed**: +12 lines
-
-##### 16. `pkg/core/pool.go`
-- **Changes**: Add `ExecuteParallelWithContextMap()` method
-- **Location**: After line 138 (end of ExecuteParallel)
-- **New Method**:
-  ```go
-  // ExecuteParallelWithContextMap executes agents with per-agent context
-  func (p *AgentPool) ExecuteParallelWithContextMap(
-      ctx context.Context,
-      contextMap map[string]string,
-  ) ([]AgentResponse, error) {
-      // Similar to ExecuteParallel, but use contextMap[agent.Name] as prompt
-      // Falls back to uniform context if agent not in map
-      // Implementation delegates to ExecuteParallel after resolving contexts
-
-      // Validate all agents have context
-      for _, agent := range p.agents {
-          if _, ok := contextMap[agent.Name]; !ok {
-              return nil, fmt.Errorf("missing context for agent: %s", agent.Name)
-          }
-      }
-
-      // Use goroutine pool with per-agent prompts
-      // (similar structure to existing ExecuteParallel)
-  }
-  ```
-- **Impact**: Additive method, existing `ExecuteParallel` unchanged
-- **Lines Changed**: +45 lines
-
-##### 17. `pkg/core/orchestrator.go`
-- **Changes**: Pass timeline to DiscussionManager via context
-- **Location**: Line 243-249 (before facilitator.FacilitateDiscussion)
-- **Pseudocode**:
-  ```pseudocode
-  // Before calling FacilitateDiscussion (line 251)
-  if recorder != nil {
-      // Inject timeline into context for DiscussionManager to use
-      discCtx := context.WithValue(evalCtx, timelineContextKey, recorder.GetTimeline())
-      discResult, discErr := facilitator.FacilitateDiscussion(discCtx, discReq)
-  } else {
-      // Fallback without timeline
-      discResult, discErr := facilitator.FacilitateDiscussion(evalCtx, discReq)
-  }
-  ```
-- **Impact**: Timeline injection via context avoids changing DiscussionFacilitatorRequest interface
-- **Lines Changed**: +5 lines
-
-**Stage 3 Test Strategy**:
-- Unit tests for `EnrichedContextBuilder` with golden file comparison
-- Integration test: Verify agents receive different contexts (log inspection)
-- Regression: Full suite passes with enriched context enabled
-
----
-
-## Context Template Design
-
-### Template Structure
-
-```text
-# Evaluation Topic
-{{ .Topic }}
-
----
-
-## Your Previous Analysis
-
-{{ if .HasHistory }}
-**Round {{ .PreviousRound }}**: You concluded "{{ .PreviousConclusion }}" (confidence: {{ .PreviousConfidence }})
-
-Your reasoning:
-{{ range .PreviousReasoning }}
-- {{ . }}
-{{ end }}
-
-{{ if .PreviousConcerns }}
-Your concerns:
-{{ range .PreviousConcerns }}
-- {{ . }}
-{{ end }}
-{{ end }}
-
-{{ if .PreviousAlternatives }}
-Alternatives you considered:
-{{ range .PreviousAlternatives }}
-- {{ . }}
-{{ end }}
-{{ end }}
-
-{{ else }}
-This is your first analysis of this topic.
-{{ end }}
-
----
-
-## Other Agents' Perspectives
-
-{{ if .IsOutlier }}
-**Note**: Your previous conclusion differed from the majority position.
-{{ end }}
-
-**Current Consensus Status**: {{ .ConsensusStatus }} ({{ .AgreementRatio }}% agreement)
-
-**Majority Position**: {{ .MajorityPosition }}
-
-**Agreement Points** (mentioned by most agents):
-{{ range .AgreementPoints }}
-- {{ . }}
-{{ end }}
-
-{{ if .DivergentPoints }}
-**Divergent Points** (areas of disagreement):
-{{ range .DivergentPoints }}
-- {{ . }}
-{{ end }}
-{{ end }}
-
-{{ if .MinorityPositions }}
-**Minority Positions**:
-{{ range .MinorityPositions }}
-- **Position**: {{ .Position }}
-  - **Agents**: {{ .AgentNames }}
-  {{ if .Concerns }}
-  - **Concerns**: {{ range .Concerns }}{{ . }}; {{ end }}
-  {{ end }}
-{{ end }}
-{{ end }}
-
----
-
-## Guidance
-
-{{ if eq .ConsensusStatus "partial_consensus" }}
-You are close to consensus. Consider:
-1. Are your concerns addressed by the majority reasoning?
-2. Is your alternative position materially different or just phrased differently?
-3. What additional evidence would change your position?
-{{ else if eq .ConsensusStatus "divergent" }}
-There is significant disagreement. Focus on:
-1. {{ index .SuggestedFocus 0 }}
-2. {{ index .SuggestedFocus 1 }}
-3. {{ index .SuggestedFocus 2 }}
-
-Be specific about what assumptions or evidence would need to change your view.
-{{ else }}
-Provide your updated analysis considering the perspectives above.
-{{ end }}
+- User gets value immediately without manual save
+- Consensus-reached evals don't need resume
+- Failed evals should not save (incomplete data)
+
+**Logic**:
+```
+After orchestrator.Evaluate():
+  if result.Status == StatusDivergent:
+      stateManager.SaveState(buildStateFromResult(result))
 ```
 
-### Template Data Structure
+---
+
+### 3.3 Resume Context Injection Point
+
+**Decision**: Add `Phase 0.5: Resume Detection` in `orchestrator.Evaluate()`
+
+**Location**: Before Phase 2 (Validate configuration)
+
+**Pseudocode** (L2):
+```
+// Phase 0.5: Resume Detection (NEW)
+if req.ResumeContext != nil {
+    logger.Info("Resume mode detected",
+        zap.String("topic", req.Topic),
+        zap.Int("previous_rounds", len(req.ResumeContext.PreviousRounds)))
+
+    // Validate resume context
+    if err := validateResumeContext(req.ResumeContext); err != nil {
+        return nil, fmt.Errorf("invalid resume context: %w", err)
+    }
+
+    // Initialize recorder with previous timeline
+    recorder = NewObservationRecorder()
+    recorder.RestoreTimeline(req.ResumeContext.PreviousTimeline)
+
+    // Build focused context for agents
+    focusedTopic := buildResumedTopic(req.Topic, req.ResumeContext)
+
+    // Override topic with focused context
+    req.Topic = focusedTopic
+
+    logger.Info("Resume context applied",
+        zap.Int("previous_rounds", len(req.ResumeContext.PreviousRounds)),
+        zap.String("additional_context", req.ResumeContext.AdditionalContext))
+}
+```
+
+**Status**: Auto-Approved (Hive Mode)
+
+---
+
+### 3.4 ContinuationConfig CLI Exposure
+
+**Decision**: Add flags for all `ContinuationConfig` fields
+
+**Mapping**:
+| CLI Flag | ContinuationConfig Field | Default |
+|----------|-------------------------|---------|
+| `--enable-continuation` | `EnableDivergenceHandling` | `false` |
+| `--max-extra-rounds` | `MaxExtraRounds` | `3` |
+| `--min-convergence-delta` | `MinConvergenceDelta` | `0.05` |
+| `--focus-outliers` | `FocusOnOutliers` | `false` |
+
+**Construction**:
+```go
+// In buildEvaluationRequest():
+if evalEnableContinuation || evalResume {
+    req.ContinuationConfig = &core.ContinuationConfig{
+        EnableDivergenceHandling: evalEnableContinuation || evalResume,
+        MaxExtraRounds:           evalMaxExtraRounds,
+        MinConvergenceDelta:      evalMinConvergenceDelta,
+        FocusOnOutliers:          evalFocusOutliers,
+    }
+}
+```
+
+---
+
+### 3.5 Error Handling Strategy
+
+**Error Types** (new):
 
 ```go
-// pkg/discussion/enriched_context.go
+// ErrNoState: no state file exists
+var ErrNoState = errors.New("no evaluation state found")
 
-type ContextData struct {
-	Topic                 string
-	HasHistory            bool
-	PreviousRound         int
-	PreviousConclusion    string
-	PreviousConfidence    float64
-	PreviousReasoning     []string
-	PreviousConcerns      []string
-	PreviousAlternatives  []string
-	IsOutlier             bool
-	ConsensusStatus       string
-	AgreementRatio        float64
-	MajorityPosition      string
-	AgreementPoints       []string
-	DivergentPoints       []string
-	MinorityPositions     []MinorityPositionData
-	SuggestedFocus        []string
-}
+// ErrCorruptedState: state file is invalid JSON
+var ErrCorruptedState = errors.New("state file is corrupted")
 
-type MinorityPositionData struct {
-	Position   string
-	AgentNames string // comma-separated
-	Concerns   []string
-}
+// ErrVersionMismatch: state version incompatible
+var ErrVersionMismatch = errors.New("state version mismatch")
+
+// ErrInvalidResumeContext: resume context validation failed
+var ErrInvalidResumeContext = errors.New("invalid resume context")
+```
+
+**User-Facing Messages**:
+```
+magi eval --resume
+
+Error: No evaluation state found
+Hint: Run 'magi eval "topic"' first to create an evaluation
+
+---
+
+Error: State file is corrupted
+Hint: Delete ~/.magi/state/latest.json and start fresh
+
+---
+
+Error: Cannot resume - previous evaluation already reached consensus
+Hint: Use 'magi eval "new topic"' to start a new evaluation
 ```
 
 ---
 
-## Integration Points
+## 4. Pseudocode (L2 - Auto-Approved)
 
-### Orchestrator → Observer
-- **When**: After each round (initial + discussion)
-- **Data Flow**: `[]AgentResponse` → `ObservationRecorder.RecordRound()`
-- **Return**: None (observer accumulates state)
-- **Integration**: Inject at lines 156, 258 in orchestrator.go
+### 4.1 StateManager.SaveState
 
-### Orchestrator → DivergenceContinuator
-- **When**: After initial discussion rounds, before finalization
-- **Data Flow**: `ConsensusResult` → `ShouldContinue()` → bool
-- **Return**: Continue/stop decision
-- **Integration**: New loop at line 287-315 in orchestrator.go
+**Status**: Auto-Approved (Hive Mode)
 
-### DiscussionManager → EnrichedContextBuilder
-- **When**: Before each discussion round (when timeline available)
-- **Data Flow**: `ObservationTimeline` + `ConsensusResult` → `BuildEnrichedContext()` → per-agent contexts
-- **Return**: `map[string]string`
-- **Integration**: Replace line 86 context building in manager.go
+```
+FUNCTION SaveState(state: EvaluationState) -> error:
+    // 1. Validate state
+    IF state.Version == "" THEN
+        state.Version = "1.0"
+    END IF
 
-### AgentPool → Per-Agent Prompts
-- **When**: Discussion rounds with enriched context
-- **Data Flow**: `map[agentName]context` → goroutine with specific prompt
-- **Return**: `[]AgentResponse`
-- **Integration**: New method `ExecuteParallelWithContextMap()` in pool.go
+    state.SavedAt = time.Now()
 
-### Observer → EvaluationResult
-- **When**: Finalization (Phase 9)
-- **Data Flow**: `ObservationRecorder.GetTimeline()` → `result.Timeline`
-- **Return**: Complete timeline
-- **Integration**: Line 294-304 in orchestrator.go
+    // 2. Validate required fields
+    IF state.Topic == "" OR len(state.Agents) == 0 THEN
+        RETURN ErrInvalidState
+    END IF
+
+    // 3. Ensure directory exists
+    IF !directoryExists(stateDir) THEN
+        createDirectory(stateDir)
+    END IF
+
+    // 4. Marshal to JSON
+    jsonBytes, err = json.MarshalIndent(state, "", "  ")
+    IF err != nil THEN
+        RETURN wrap("failed to serialize state", err)
+    END IF
+
+    // 5. Write atomically (tmp file + rename)
+    tmpFile = stateFile + ".tmp"
+    writeFile(tmpFile, jsonBytes)
+    renameFile(tmpFile, stateFile)
+
+    logger.Info("State saved", zap.String("file", stateFile))
+    RETURN nil
+END FUNCTION
+```
 
 ---
 
-## Testing Strategy
+### 4.2 StateManager.LoadState
 
-### Stage 1: Observability Tests
+**Status**: Auto-Approved (Hive Mode)
 
-**Unit Tests** (`pkg/core/observer_test.go`):
+```
+FUNCTION LoadState() -> (*EvaluationState, error):
+    // 1. Check file exists
+    IF !fileExists(stateFile) THEN
+        RETURN nil, ErrNoState
+    END IF
+
+    // 2. Read file
+    jsonBytes, err = readFile(stateFile)
+    IF err != nil THEN
+        RETURN nil, wrap("failed to read state file", err)
+    END IF
+
+    // 3. Unmarshal JSON
+    state = &EvaluationState{}
+    err = json.Unmarshal(jsonBytes, state)
+    IF err != nil THEN
+        RETURN nil, ErrCorruptedState
+    END IF
+
+    // 4. Validate state
+    err = ValidateState(state)
+    IF err != nil THEN
+        RETURN nil, err
+    END IF
+
+    logger.Info("State loaded",
+        zap.String("topic", state.Topic),
+        zap.Time("saved_at", state.SavedAt))
+
+    RETURN state, nil
+END FUNCTION
+```
+
+---
+
+### 4.3 BuildResumeContext (CLI)
+
+**Status**: Auto-Approved (Hive Mode)
+
+```
+FUNCTION BuildResumeContext(state: EvaluationState, additionalContext: string) -> *ResumeContext:
+    // 1. Validate state can be resumed
+    IF state.LastResult == nil THEN
+        RETURN nil, ErrInvalidState
+    END IF
+
+    IF state.LastResult.Status == StatusConsensus THEN
+        // Already reached consensus, cannot resume
+        RETURN nil, ErrCannotResumeConsensus
+    END IF
+
+    // 2. Build resume context
+    resumeCtx = &ResumeContext{
+        PreviousResult:    state.LastResult,
+        PreviousTimeline:  state.Timeline,
+        PreviousRounds:    state.RoundHistory,
+        AdditionalContext: additionalContext,
+    }
+
+    RETURN resumeCtx
+END FUNCTION
+```
+
+---
+
+### 4.4 BuildResumedTopic (Orchestrator)
+
+**Status**: Auto-Approved (Hive Mode)
+
+```
+FUNCTION BuildResumedTopic(originalTopic: string, resumeCtx: ResumeContext) -> string:
+    sb = new StringBuilder
+
+    sb.WriteString("=== RESUMED EVALUATION ===\n\n")
+    sb.WriteString(fmt.Sprintf("Original topic: %s\n\n", originalTopic))
+
+    // Include consensus status from previous run
+    IF resumeCtx.PreviousResult != nil AND resumeCtx.PreviousResult.ConsensusResult != nil THEN
+        consensus = resumeCtx.PreviousResult.ConsensusResult
+        sb.WriteString(fmt.Sprintf("Previous status: %s (confidence: %.0f%%)\n",
+            consensus.Status, consensus.Confidence * 100))
+
+        IF consensus.MajorityPosition != "" THEN
+            sb.WriteString(fmt.Sprintf("Majority position: %s\n", consensus.MajorityPosition))
+        END IF
+
+        IF len(consensus.DivergentPoints) > 0 THEN
+            sb.WriteString("\nDivergent points:\n")
+            FOR EACH point IN consensus.DivergentPoints DO
+                sb.WriteString(fmt.Sprintf("- %s\n", point))
+            END FOR
+        END IF
+    END IF
+
+    // Include user's additional context
+    IF resumeCtx.AdditionalContext != "" THEN
+        sb.WriteString(fmt.Sprintf("\n=== ADDITIONAL CONTEXT ===\n\n%s\n\n",
+            resumeCtx.AdditionalContext))
+    END IF
+
+    sb.WriteString("\nPlease reconsider the topic with the above context.\n")
+
+    RETURN sb.String()
+END FUNCTION
+```
+
+---
+
+## 5. File Plan
+
+### Files to Create (3 new files)
+
+#### 5.1 `internal/cli/state/state.go`
+**Purpose**: State persistence implementation
+**Exports**:
+- `type EvaluationState struct`
+- `type StateManager interface`
+- `type FileStateManager struct`
+- `func NewFileStateManager(stateDir string) StateManager`
+
+**Dependencies**:
+- `pkg/core` (for types)
+- `encoding/json`
+- `os`, `path/filepath`
+
+**Complexity**: Fibonacci 2 (Simple file I/O)
+
+---
+
+#### 5.2 `internal/cli/state/state_test.go`
+**Purpose**: Unit tests for state manager
+**Test Cases**:
+- `TestSaveState_Success`
+- `TestSaveState_InvalidState`
+- `TestLoadState_Success`
+- `TestLoadState_NoFile`
+- `TestLoadState_CorruptedJSON`
+- `TestClearState`
+- `TestHasState`
+- `TestValidateState`
+- `TestAtomicWrite` (tmp file + rename)
+
+**Coverage Target**: >90%
+
+---
+
+#### 5.3 `internal/cli/state/errors.go`
+**Purpose**: State-specific error types
+**Exports**:
+- `var ErrNoState`
+- `var ErrCorruptedState`
+- `var ErrVersionMismatch`
+- `var ErrInvalidState`
+
+---
+
+### Files to Modify (3 existing files)
+
+#### 5.4 `pkg/core/models.go`
+**Changes**:
+- Add `ResumeContext` struct (lines 30-42, after `EvaluationRequest`)
+- Add `ResumeContext *ResumeContext` field to `EvaluationRequest` struct
+
+**Impact**: Low (additive only, backward compatible)
+
+---
+
+#### 5.5 `pkg/core/orchestrator.go`
+**Changes**:
+- Add `Phase 0.5: Resume Detection` in `Evaluate()` (after line 100)
+- Add helper functions:
+  - `validateResumeContext(ctx *ResumeContext) error`
+  - `buildResumedTopic(topic string, ctx *ResumeContext) string`
+
+**Impact**: Medium (new logic path, must not break existing flow)
+
+**Test Coverage**: Add tests for resume path
+
+---
+
+#### 5.6 `internal/cli/commands/eval.go`
+**Changes**:
+- Add new flag variables (lines 20-27)
+- Register new flags in `NewEvalCmd()` (after line 49)
+- Add resume logic in `runEval()`:
+  - Check `--resume` flag
+  - Load state via `StateManager`
+  - Build `ResumeContext`
+  - Inject into `EvaluationRequest`
+- Add state save logic after orchestrator.Evaluate() (after line 114)
+- Add `buildStateFromResult()` helper function
+
+**Impact**: Medium (CLI behavior change, must preserve backward compat)
+
+**Test Coverage**:
+- `TestEvalCmd_Resume`
+- `TestEvalCmd_ResumeWithContext`
+- `TestEvalCmd_ResumeNoState`
+- `TestEvalCmd_ResumeClearsOnNewTopic`
+
+---
+
+## 6. Integration Points
+
+### 6.1 Config System Integration
+
+**Modification**: `pkg/config/config.go`
+
+Add state path to `StorageConfig`:
+
 ```go
-func TestRecordInitialRound(t *testing.T) {
-    recorder := NewObservationRecorder()
-    responses := []AgentResponse{
-        {AgentName: "A1", StructuredData: &AgentStructuredResponse{
-            Conclusion: "Approve", Confidence: 0.8,
-        }},
-    }
+type StorageConfig struct {
+    // ... existing fields ...
 
-    recorder.RecordRound(0, responses, nil)
-    timeline := recorder.GetTimeline()
-
-    assert.Len(t, timeline.Observations, 1)
-    assert.Equal(t, 0, timeline.Observations[0].Round)
-    assert.Nil(t, timeline.Observations[0].PositionChange)
-}
-
-func TestDetectPositionChanges(t *testing.T) {
-    recorder := NewObservationRecorder()
-
-    // Round 0
-    round0 := []AgentResponse{{AgentName: "A1", StructuredData: &AgentStructuredResponse{
-        Conclusion: "Reject", Confidence: 0.6,
-    }}}
-    recorder.RecordRound(0, round0, nil)
-
-    // Round 1 - position changed
-    round1 := []AgentResponse{{AgentName: "A1", StructuredData: &AgentStructuredResponse{
-        Conclusion: "Approve", Confidence: 0.8,
-    }}}
-    recorder.RecordRound(1, round1, nil)
-
-    timeline := recorder.GetTimeline()
-    assert.True(t, timeline.Observations[1].PositionChange.Changed)
-    assert.Equal(t, "Reject", timeline.Observations[1].PositionChange.PreviousConclusion)
-    assert.Equal(t, 0.2, timeline.Observations[1].PositionChange.ConfidenceDelta)
+    // StatePath: directory for evaluation state files
+    // Default: ~/.magi/state/
+    StatePath    string `toml:"state_path" mapstructure:"state_path"`
 }
 ```
 
-**Integration Test** (`pkg/core/orchestrator_integration_test.go`):
+**Default Value** (in `config/loader.go`):
 ```go
-func TestEvaluate_WithObservability(t *testing.T) {
-    // Use existing test setup
-    factory := setupMockFactory()
-    orchestrator := NewDefaultOrchestrator(factory).
-        WithConsensusBuilder(mockConsensusBuilder).
-        WithDiscussionFactory(mockDiscussionFactory)
-
-    req := EvaluationRequest{
-        Topic: "Test topic",
-        Agents: []AgentConfig{...},
-        MaxDiscussionRounds: 2,
-    }
-
-    result, err := orchestrator.Evaluate(context.Background(), req)
-    require.NoError(t, err)
-
-    // Verify timeline exists
-    assert.NotNil(t, result.Timeline)
-    assert.NotEmpty(t, result.Timeline.Observations)
-    assert.NotEmpty(t, result.Timeline.ConsensusHistory)
-
-    // Verify convergence metrics
-    assert.NotNil(t, result.Timeline.ConvergenceMetrics)
+if cfg.Storage.StatePath == "" {
+    homeDir, _ := os.UserHomeDir()
+    cfg.Storage.StatePath = filepath.Join(homeDir, ".magi", "state")
 }
-```
-
-**Regression Verification**:
-```bash
-go test ./... -v -count=1
-# Expected: All 328 tests pass
 ```
 
 ---
 
-### Stage 2: Divergence Tests
+### 6.2 ObservationRecorder Integration
 
-**Unit Tests** (`pkg/core/divergence_test.go`):
+**Requirement**: `pkg/core/observer.go` must support timeline restoration
+
+**New Method** (check if exists, add if not):
+
 ```go
-func TestShouldContinue_ConvergenceImproving(t *testing.T) {
-    config := &ContinuationConfig{
-        EnableDivergenceHandling: true,
-        MaxExtraRounds:           2,
-        MinConvergenceDelta:      0.05,
-    }
-    continuator := NewDivergenceContinuator(config)
-
-    // Round 1: 60% agreement
-    consensus1 := &ConsensusResult{
-        Status:           PartialConsensus,
-        DivergenceAnalysis: &DivergenceAnalysis{AgreementRatio: 0.6},
+// RestoreTimeline loads a previously saved timeline
+func (r *ObservationRecorder) RestoreTimeline(timeline *ObservationTimeline) {
+    if timeline == nil {
+        return
     }
 
-    // Round 2: 70% agreement (improved by 10%, > 5% threshold)
-    consensus2 := &ConsensusResult{
-        Status:           PartialConsensus,
-        DivergenceAnalysis: &DivergenceAnalysis{AgreementRatio: 0.7},
-    }
+    r.mu.Lock()
+    defer r.mu.Unlock()
 
-    continuator.recordHistory(consensus1)
-    assert.True(t, continuator.ShouldContinue(consensus2, 1))
-}
-
-func TestShouldContinue_Stalling(t *testing.T) {
-    config := &ContinuationConfig{
-        EnableDivergenceHandling: true,
-        MaxExtraRounds:           2,
-        MinConvergenceDelta:      0.05,
-    }
-    continuator := NewDivergenceContinuator(config)
-
-    // Round 1: 60% agreement
-    consensus1 := &ConsensusResult{
-        Status:           PartialConsensus,
-        DivergenceAnalysis: &DivergenceAnalysis{AgreementRatio: 0.6},
-    }
-
-    // Round 2: 62% agreement (improved by 2%, < 5% threshold)
-    consensus2 := &ConsensusResult{
-        Status:           PartialConsensus,
-        DivergenceAnalysis: &DivergenceAnalysis{AgreementRatio: 0.62},
-    }
-
-    continuator.recordHistory(consensus1)
-    assert.False(t, continuator.ShouldContinue(consensus2, 1),
-        "Should stop when improvement < threshold")
+    r.observations = timeline.Observations
+    r.consensusEvolution = timeline.ConsensusHistory
+    r.positionChanges = timeline.PositionChanges
+    r.initialAgreementRatio = timeline.ConvergenceMetrics.InitialAgreementRatio
 }
 ```
 
-**Integration Test**:
+**Impact**: Low (additive only)
+
+---
+
+## 7. Testing Strategy
+
+### 7.1 Unit Tests
+
+| Component | Test File | Key Test Cases |
+|-----------|-----------|----------------|
+| StateManager | `state_test.go` | Save, Load, Validate, Errors, Atomic write |
+| Resume Logic | `orchestrator_test.go` | Resume detection, Context building, Validation |
+| CLI Flags | `eval_test.go` | Flag parsing, Resume flow, Error handling |
+
+**Target Coverage**: >85% for new code
+
+---
+
+### 7.2 Integration Tests
+
+**Test Scenario 1**: Full resume flow
+```
+1. Run `magi eval "ambiguous topic"` → Status: divergent
+2. Check state file exists at ~/.magi/state/latest.json
+3. Run `magi eval --resume --context "clarification"` → Status: consensus_reached
+4. Verify state updated with new result
+```
+
+**Test Scenario 2**: Error handling
+```
+1. Run `magi eval --resume` without state → Error message
+2. Corrupt state file → Error message
+3. Resume after consensus → Error message
+```
+
+**Test Scenario 3**: Flag interactions
+```
+1. `--resume` + `--topic "new"` → Clear state, fresh eval
+2. `--context` without `--resume` → Warning + ignored
+3. `--enable-continuation` + `--resume` → Both work together
+```
+
+---
+
+### 7.3 Manual Testing Checklist
+
+- [ ] Save state on divergent evaluation
+- [ ] Load and resume with `--resume`
+- [ ] Additional context appears in agent prompts
+- [ ] ContinuationConfig flags work
+- [ ] Error messages are clear and actionable
+- [ ] State file is human-readable JSON
+- [ ] Backward compat: existing eval command unchanged
+- [ ] State persists across terminal sessions
+
+---
+
+## 8. Risks and Mitigations
+
+### Risk 1: Concurrent Evaluations
+
+**Risk**: Multiple `magi eval` processes overwrite state file
+
+**Impact**: HIGH (data loss)
+
+**Mitigation**:
+- Phase 1: Document limitation in README
+- Phase 1.5: Add file locking (flock)
+- Phase 2: Multi-state files with timestamp (`{id}.json`)
+
+**Decision**: Accept limitation for Phase 1, document clearly
+
+---
+
+### Risk 2: State Schema Evolution
+
+**Risk**: Future changes break old state files
+
+**Impact**: MEDIUM (user frustration)
+
+**Mitigation**:
+- Include `version` field in `EvaluationState`
+- Implement schema migration in `LoadState()`
+- For Phase 1: If version mismatch, clear state and warn user
+
+**Code**:
 ```go
-func TestEvaluate_DivergenceContinuation(t *testing.T) {
-    factory := setupMockFactory()
-    orchestrator := NewDefaultOrchestrator(factory).
-        WithConsensusBuilder(mockConsensusBuilder).
-        WithDiscussionFactory(mockDiscussionFactory)
-
-    req := EvaluationRequest{
-        Topic:               "Divergent topic",
-        Agents:              []AgentConfig{...},
-        MaxDiscussionRounds: 2,
-        ContinuationConfig: &ContinuationConfig{
-            EnableDivergenceHandling: true,
-            MaxExtraRounds:           2,
-            MinConvergenceDelta:      0.05,
-        },
-    }
-
-    // Mock: initial rounds divergent, extra rounds converge
-    result, err := orchestrator.Evaluate(context.Background(), req)
-    require.NoError(t, err)
-
-    // Verify extra rounds were executed
-    assert.Greater(t, result.DiscussionRounds, req.MaxDiscussionRounds)
-    assert.Equal(t, StatusConsensus, result.Status)
+if state.Version != "1.0" {
+    logger.Warn("State version mismatch, clearing state",
+        zap.String("found", state.Version),
+        zap.String("expected", "1.0"))
+    ClearState()
+    return nil, ErrVersionMismatch
 }
 ```
 
 ---
 
-### Stage 3: Enriched Context Tests
+### Risk 3: Large State Files
 
-**Unit Tests** (`pkg/discussion/enriched_context_test.go`):
-```go
-func TestBuildEnrichedContext_WithHistory(t *testing.T) {
-    timeline := &core.ObservationTimeline{
-        Observations: []core.AgentObservation{
-            {Round: 0, AgentName: "A1", Conclusion: "Reject", Confidence: 0.6},
-            {Round: 1, AgentName: "A1", Conclusion: "Approve", Confidence: 0.8,
-                PositionChange: &core.PositionChange{
-                    Changed: true, PreviousConclusion: "Reject",
-                }},
-        },
+**Risk**: Timeline with many rounds → large JSON file
+
+**Impact**: LOW (performance degradation)
+
+**Mitigation**:
+- Monitor state file size in logs
+- If size > 1MB, warn user
+- Future: Implement state compression or pruning
+
+**Decision**: Monitor in Phase 1, optimize in Phase 2 if needed
+
+---
+
+## 9. Non-Functional Requirements
+
+### Performance
+
+- State save/load: <100ms (p95)
+- JSON serialization: <50ms
+- No impact on existing eval performance (resume is opt-in)
+
+### Security
+
+- State file permissions: 0600 (user read/write only)
+- No sensitive data in state (API keys excluded)
+- Validate all loaded state fields
+
+### Usability
+
+- Clear error messages with hints
+- State file is inspectable JSON
+- `--help` text explains resume workflow
+
+---
+
+## 10. Future Enhancements (Out of Scope)
+
+**Not in Phase 1**, but architecturally supported:
+
+1. **State History**: Save multiple states with timestamps
+2. **State Listing**: `magi state list` command
+3. **State Inspection**: `magi state show` command
+4. **State Cleanup**: Auto-delete old states after 7 days
+5. **State Locking**: File locks for concurrent protection
+6. **State Compression**: gzip for large timelines
+7. **Remote State**: Cloud storage for team sharing
+
+---
+
+## 11. Implementation Order (TDD Stages)
+
+### Stage 1: State Persistence Module
+**Scope**: Create `internal/cli/state/` with save/load logic
+**Files**: `state.go`, `errors.go`, `state_test.go`
+**Tests**:
+- TestSaveState_Success
+- TestLoadState_Success
+- TestLoadState_NoFile
+- TestLoadState_CorruptedJSON
+**Gate**: All tests pass
+
+---
+
+### Stage 2: Core Models Extension
+**Scope**: Add `ResumeContext` to `pkg/core/models.go`
+**Files**: `models.go`, `models_test.go`
+**Tests**:
+- TestResumeContext_Validation
+**Gate**: All tests pass
+
+---
+
+### Stage 3: Orchestrator Resume Logic
+**Scope**: Add Phase 0.5 to orchestrator
+**Files**: `orchestrator.go`, `orchestrator_test.go`
+**Tests**:
+- TestOrchestrator_ResumeDetection
+- TestOrchestrator_ResumedTopic
+- TestOrchestrator_InvalidResumeContext
+**Gate**: All tests pass, including existing orchestrator tests
+
+---
+
+### Stage 4: CLI Integration
+**Scope**: Add flags and wire state manager
+**Files**: `eval.go`, `eval_test.go`
+**Tests**:
+- TestEvalCmd_Resume
+- TestEvalCmd_ResumeWithContext
+- TestEvalCmd_ResumeNoState
+- TestEvalCmd_ContinuationFlags
+**Gate**: All tests pass, manual testing complete
+
+---
+
+### Stage 5: Integration Testing
+**Scope**: End-to-end resume flow
+**Files**: `eval_integration_test.go` (new)
+**Tests**:
+- TestIntegration_ResumeFlow
+- TestIntegration_ErrorHandling
+**Gate**: All integration tests pass
+
+---
+
+## 12. Success Criteria
+
+- ✅ All acceptance criteria from PM analysis met
+- ✅ Test coverage >85% for new code
+- ✅ Zero breaking changes (backward compatible)
+- ✅ State file human-readable and debuggable
+- ✅ Clear error messages for all failure modes
+- ✅ Performance: state save/load <100ms
+- ✅ Documentation: README updated with resume workflow
+
+---
+
+## 13. Open Questions for User
+
+1. **State retention policy**: Auto-delete old state after X days? (Default: keep indefinitely)
+2. **Multi-state support**: Priority for Phase 2? (Allows parallel evaluations)
+3. **State file location**: OK with `~/.magi/state/`? Alternative: `./.magi/state/` (project-local)
+
+---
+
+## Appendix: Example State File
+
+```json
+{
+  "version": "1.0",
+  "saved_at": "2026-02-21T15:30:45Z",
+  "topic": "Should we use microservices?",
+  "agents": [
+    {
+      "name": "Claude-Sonnet",
+      "provider": "anthropic",
+      "model": "claude-sonnet-4.5",
+      "system_prompt": "You are an expert system architect...",
+      "temperature": 0.7
     }
-
-    consensus := &core.ConsensusResult{
-        Status:           core.PartialConsensus,
-        MajorityPosition: "Approve",
-        DivergenceAnalysis: &core.DivergenceAnalysis{
-            AgreementRatio: 0.75,
-        },
+  ],
+  "consensus_strategy": "structured",
+  "consensus_threshold": 0.85,
+  "max_discussion_rounds": 3,
+  "timeout": 60000000000,
+  "last_result": {
+    "id": "eval-12345",
+    "topic": "Should we use microservices?",
+    "status": "divergent",
+    "discussion_rounds": 3,
+    "consensus_result": {
+      "status": "partial_consensus",
+      "confidence": 0.72,
+      "majority_position": "Use modular monolith initially",
+      "divergent_points": ["Scalability concerns", "Team size"]
     }
-
-    builder := NewEnrichedContextBuilder()
-    context := builder.BuildEnrichedContext("A1", "Test topic", timeline, consensus)
-
-    assert.Contains(t, context, "You concluded \"Approve\"")
-    assert.Contains(t, context, "confidence: 0.8")
-    assert.Contains(t, context, "Your previous conclusion differed") // position changed
+  },
+  "timeline": {
+    "observations": [...],
+    "consensus_history": [...],
+    "convergence_metrics": {...}
+  },
+  "round_history": [...]
 }
-
-func TestContextTemplate_GoldenFile(t *testing.T) {
-    // Load golden file test case
-    goldenPath := "testdata/enriched_context_golden.txt"
-
-    builder := NewEnrichedContextBuilder()
-    context := builder.BuildEnrichedContext("A1", "Test", mockTimeline, mockConsensus)
-
-    if *update {
-        os.WriteFile(goldenPath, []byte(context), 0644)
-    }
-
-    expected, _ := os.ReadFile(goldenPath)
-    assert.Equal(t, string(expected), context)
-}
-```
-
-**Integration Test**:
-```go
-func TestDiscussionManager_EnrichedContext(t *testing.T) {
-    // Mock factory that logs received prompts
-    factory := &LoggingMockFactory{}
-    manager := NewDiscussionManager(factory)
-
-    timeline := &core.ObservationTimeline{...} // with history
-    ctx := context.WithValue(context.Background(), timelineContextKey, timeline)
-
-    req := DiscussionRequest{
-        Topic:            "Test",
-        Agents:           []core.AgentConfig{
-            {Name: "A1"}, {Name: "A2"},
-        },
-        InitialResponses: mockResponses,
-        MaxRounds:        1,
-    }
-
-    manager.FacilitateDiscussion(ctx, req)
-
-    // Verify different prompts sent to different agents
-    prompts := factory.GetRecordedPrompts()
-    assert.NotEqual(t, prompts["A1"], prompts["A2"],
-        "Each agent should receive personalized context")
-    assert.Contains(t, prompts["A1"], "You concluded") // personalized
-}
 ```
 
 ---
 
-## File Change Summary
-
-| File | Type | Stage | Lines | Purpose |
-|------|------|-------|-------|---------|
-| `pkg/core/observation.go` | New | 1 | ~120 | Observation data structures |
-| `pkg/core/observer.go` | New | 1 | ~200 | Observation recorder logic |
-| `pkg/core/observer_test.go` | New | 1 | ~250 | Observer unit tests |
-| `pkg/core/convergence.go` | New | 1 | ~100 | Convergence metrics |
-| `pkg/core/models.go` | Modify | 1 | +35 | Add Timeline fields |
-| `pkg/core/orchestrator.go` | Modify | 1 | +8 | Inject observer |
-| `pkg/core/divergence.go` | New | 2 | ~180 | Divergence analysis |
-| `pkg/core/divergence_test.go` | New | 2 | ~200 | Divergence tests |
-| `pkg/core/models.go` | Modify | 2 | +12 | Add ContinuationConfig |
-| `pkg/core/orchestrator.go` | Modify | 2 | +30 | Add continuation loop |
-| `pkg/consensus/structured.go` | Modify | 2 | +15 | Populate DivergenceAnalysis |
-| `pkg/discussion/enriched_context.go` | New | 3 | ~150 | Enriched context builder |
-| `pkg/discussion/enriched_context_test.go` | New | 3 | ~180 | Context builder tests |
-| `pkg/discussion/context.go` | Modify | 3 | +25 | Add BuildEnrichedContextPerAgent |
-| `pkg/discussion/manager.go` | Modify | 3 | +12 | Use enriched context |
-| `pkg/core/pool.go` | Modify | 3 | +45 | Add ExecuteParallelWithContextMap |
-| `pkg/core/orchestrator.go` | Modify | 3 | +5 | Pass timeline via context |
-
-**Total**: 6 new files, 6 modified files, ~1,649 lines (new + changed)
-
-**Scope Verification**: 12 unique files ✓ Within limit (≤15)
-
----
-
-## Pseudocode (L2 Layer)
-
-### Enhancement 1: ObservationRecorder
-
-**Status**: Approved ✓
-
-```pseudocode
-function RecordRound(roundNum, responses, consensusResult):
-  // Build observations for this round
-  observations = []
-
-  for each response in responses:
-    // Extract structured data
-    if response.StructuredData is null:
-      continue
-
-    obs = AgentObservation{
-      Round: roundNum,
-      AgentName: response.AgentName,
-      Timestamp: response.Timestamp,
-      ExecutionTime: response.ExecutionTime,
-      Conclusion: response.StructuredData.Conclusion,
-      Confidence: response.StructuredData.Confidence,
-      Reasoning: response.StructuredData.Reasoning,
-      Concerns: response.StructuredData.Concerns,
-      Alternatives: response.StructuredData.Alternatives,
-    }
-
-    // Detect position change (if not round 0)
-    if roundNum > 0:
-      prevObs = findPreviousObservation(response.AgentName, roundNum - 1)
-      if prevObs is not null:
-        obs.PositionChange = PositionChange{
-          PreviousConclusion: prevObs.Conclusion,
-          CurrentConclusion: obs.Conclusion,
-          Changed: (normalize(prevObs.Conclusion) != normalize(obs.Conclusion)),
-          ConfidenceDelta: obs.Confidence - prevObs.Confidence,
-        }
-
-    observations.append(obs)
-
-  // Store observations
-  this.observations.extend(observations)
-
-  // Record consensus evolution (if provided)
-  if consensusResult is not null:
-    evolution = ConsensusEvolution{
-      Round: roundNum,
-      Status: consensusResult.Status,
-      Confidence: consensusResult.Confidence,
-      AgreementRatio: consensusResult.DivergenceAnalysis.AgreementRatio,
-      OutlierCount: len(consensusResult.OutlierAgents),
-      MajorityPosition: consensusResult.MajorityPosition,
-      ConvergenceTrend: detectTrend(this.consensusHistory, evolution),
-    }
-    this.consensusHistory.append(evolution)
-```
-
-**Derived Test Cases**:
-1. should record observations for all responses
-2. should detect position change when conclusion differs
-3. should calculate confidence delta correctly
-4. should handle missing structured data gracefully
-5. should record consensus evolution when provided
-6. should detect convergence trend (improving/stalling/diverging)
-
----
-
-### Enhancement 2: DivergenceContinuator
-
-**Status**: Approved ✓
-
-```pseudocode
-function ShouldContinue(consensusResult, currentRound) -> bool:
-  // Check if enabled
-  if not config.EnableDivergenceHandling:
-    return false
-
-  // Check max rounds
-  if currentRound >= config.MaxExtraRounds:
-    return false
-
-  // Check if already reached consensus
-  if consensusResult.Status == ConsensusReached:
-    return false
-
-  // Check convergence trend
-  if len(this.history) > 0:
-    prevResult = this.history[len(this.history) - 1]
-    currentAgreement = consensusResult.DivergenceAnalysis.AgreementRatio
-    prevAgreement = prevResult.DivergenceAnalysis.AgreementRatio
-
-    delta = currentAgreement - prevAgreement
-
-    // Stop if stalling (improvement below threshold)
-    if delta < config.MinConvergenceDelta:
-      return false
-
-    // Stop if diverging (getting worse)
-    if delta < 0:
-      return false
-
-  // Continue if partial consensus or divergent
-  return consensusResult.Status in [PartialConsensus, Divergent]
-```
-
-**Derived Test Cases**:
-1. should return false when disabled
-2. should return false when max rounds exceeded
-3. should return false when consensus reached
-4. should return true when improving above threshold
-5. should return false when improvement below threshold (stalling)
-6. should return false when agreement ratio decreasing (diverging)
-
----
-
-### Enhancement 3: EnrichedContextBuilder
-
-**Status**: Approved ✓
-
-```pseudocode
-function BuildEnrichedContext(agentName, topic, timeline, consensus) -> string:
-  // Gather agent's history
-  agentObservations = filterObservations(timeline, agentName)
-
-  if len(agentObservations) == 0:
-    return BuildDiscussionContext([], topic) // fallback
-
-  // Get latest observation
-  latestObs = agentObservations[len(agentObservations) - 1]
-
-  // Check if agent is outlier
-  isOutlier = agentName in consensus.OutlierAgents
-
-  // Build template data
-  data = ContextData{
-    Topic: topic,
-    HasHistory: len(agentObservations) > 1,
-    PreviousRound: latestObs.Round,
-    PreviousConclusion: latestObs.Conclusion,
-    PreviousConfidence: latestObs.Confidence,
-    PreviousReasoning: latestObs.Reasoning,
-    PreviousConcerns: latestObs.Concerns,
-    PreviousAlternatives: latestObs.Alternatives,
-    IsOutlier: isOutlier,
-    ConsensusStatus: string(consensus.Status),
-    AgreementRatio: consensus.DivergenceAnalysis.AgreementRatio * 100,
-    MajorityPosition: consensus.MajorityPosition,
-    AgreementPoints: consensus.AgreementPoints,
-    DivergentPoints: consensus.DivergentPoints,
-    MinorityPositions: formatMinorityPositions(consensus.DivergenceAnalysis),
-    SuggestedFocus: consensus.DivergenceAnalysis.SuggestedFocus,
-  }
-
-  // Execute template
-  return executeTemplate(contextTemplate, data)
-```
-
-**Derived Test Cases**:
-1. should include agent's previous conclusion when history exists
-2. should mark agent as outlier when in OutlierAgents list
-3. should include consensus status and agreement ratio
-4. should include majority position and agreement points
-5. should include divergent points when present
-6. should include minority positions with agent names
-7. should use fallback context when no history available
-
----
-
-## Next Steps
-
-**Recommended Execution Agent**: @dev (with TDD methodology per CLAUDE.md)
-
-**Input for Execution Agent**:
-- **Requirements**: This architecture document (`.agents/outputs/arch.md`)
-- **Stage 1 Scope**: Files 1-6 (Observability layer)
-- **Test Gate**: All existing 328 tests + new observer tests must pass before Stage 2
-
-**Stage Implementation Order**:
-1. **Stage 1** (Observability): ~3-4 hours, foundational for other stages
-2. **Stage 2** (Divergence): ~2-3 hours, builds on Stage 1 timeline data
-3. **Stage 3** (Rich Context): ~2-3 hours, uses Stages 1+2 data
-
-**Risk Mitigation**:
-- Each stage independently testable and deployable
-- Backward compatibility verified via regression suite after each stage
-- Feature flags (nil checks, config flags) allow gradual rollout
-
-**Human Review Gates**:
-- Stage 1: Review `ObservationTimeline` JSON structure before Stage 2
-- Stage 2: Review divergence continuation behavior (max rounds, stalling detection)
-- Stage 3: Review enriched context template readability and clarity
-
----
-
-## Acceptance Criteria
-
-### Stage 1: Observability
-- ✓ `ObservationTimeline` populated for all evaluations
-- ✓ Position changes detected accurately across rounds
-- ✓ Convergence metrics calculated (AgreementDelta, RoundsToConverge)
-- ✓ All 328 existing tests pass
-- ✓ New observer tests pass (observer_test.go)
-
-### Stage 2: Divergence Continuation
-- ✓ `ContinuationConfig` controls extra rounds (disabled by default)
-- ✓ Continuation stops when stalling or max rounds exceeded
-- ✓ `DivergenceAnalysis` populated in ConsensusResult
-- ✓ All tests pass (existing + divergence_test.go)
-
-### Stage 3: Enriched Context
-- ✓ Agents receive personalized context with their own history
-- ✓ Context includes majority position, divergent points, minority concerns
-- ✓ Template renders correctly (golden file test)
-- ✓ Fallback to uniform context when timeline unavailable
-- ✓ All tests pass (existing + enriched_context_test.go)
-
-### Overall Integration
-- ✓ CLI `eval` command works with all three enhancements
-- ✓ JSON output includes `timeline` and `round_history` fields
-- ✓ Performance impact < 10% for 3-agent, 2-round evaluation
-- ✓ Documentation updated (README, API examples)
-
----
-
-## Conclusion
-
-This architecture introduces **observable, convergence-aware, context-enriched** consensus evaluation to MAGI M3.5 through three independently valuable stages. All changes maintain strict backward compatibility via zero-value design and feature flags, ensuring the existing 328-test suite remains green.
-
-The design leverages Go's type safety and interface injection patterns to avoid import cycles while enabling rich observability and adaptive discussion continuation. The enriched context system uses proven template patterns to deliver personalized, actionable feedback to each agent.
-
-**Total Scope**: 12 files, ~1,649 lines, 13 Fibonacci complexity estimate.
-**Risk Level**: Low (staged, backward-compatible, comprehensive test coverage).
-**Value Delivery**: Stage 1 immediately valuable for debugging and analysis; Stages 2+3 unlock autonomous convergence.
+**Next Step**: Proceed to implementation (@dev) following TDD stages.

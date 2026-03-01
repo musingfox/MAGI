@@ -1,42 +1,32 @@
-# Goal: MAGI Core Enhancement (M3.5)
+# Goal: Phase 1 - Resume Flag Implementation
 
-在進入 Web API (M4) 之前，先強化 MAGI 的核心功能。專注於以下三個方向：
+Implement resume functionality for MAGI CLI evaluation command to allow users to continue previous evaluations that did not reach consensus.
 
-## 1. Agent 溝通可觀測性 (Observability)
+## Core Requirements
 
-讓 agent 們彼此的溝通過程可以被觀察和追蹤，包含：
-- 每個 agent 的回應內容
-- 推理過程 (reasoning)
-- 投票理由
-- 時間軸 (timeline) 資訊
+1. **State Persistence**: Automatically save evaluation state when evaluation completes without consensus
+2. **Resume Flag**: `magi eval --resume` to continue previous evaluation
+3. **Additional Context**: `magi eval --resume --context "extra info"` to provide new information
+4. **ContinuationConfig Exposure**: Add CLI flags for continuation config options
+5. **Error Handling**: Handle corrupted state, missing state, concurrent access
 
-## 2. Divergent 狀態接續討論
+## Technical Constraints
 
-當共識引擎偵測到 divergent（分歧）狀態時：
-- 不是直接結束討論
-- 可以接續進行更深入的討論輪次
-- 嘗試收斂意見
-- 設定合理的討論輪次上限
+- Backward compatible: existing `magi eval "topic"` must work unchanged
+- State format: JSON, stored in configurable location (default: `~/.magi/state/`)
+- State must include full evaluation context: topic, agents, timeline, consensus result
+- Support graceful degradation when state is corrupted
 
-## 3. 提供更多資訊給 Agents
+## PM Analysis Reference
 
-在討論過程中，為 agent 們提供更豐富的上下文資訊：
-- 其他 agent 的論點摘要
-- 分歧點分析
-- 歷史討論內容
-- 幫助 agents 做出更有品質的討論
+See `.agents/outputs/pm.md` for full user story analysis and acceptance criteria.
 
-## Context
+## Success Criteria
 
-- Project: MAGI Multi-Agent Consensus Evaluation System
-- Language: Go 1.22+
-- Current State: M1 (Core), M2 (Consensus & Discussion), M3 (CLI) completed
-- Test Coverage: 137+ tests passing, 85.8% coverage
-- Next Milestone: M4 (Web API)
-
-## Constraints
-
-- All existing 137+ tests must continue to pass
-- Follow Contract-First and SDD principles
-- Code and documentation in English
-- Maintain backward compatibility with existing CLI
+- `magi eval --resume` continues evaluation with same topic and agents
+- `--resume --context "text"` provides additional information to agents
+- `--max-extra-rounds N` flag works
+- `--enable-continuation` flag works
+- State persists across CLI invocations
+- Clear error messages when state is invalid or missing
+- `--resume` with new `--topic` clears state and starts fresh

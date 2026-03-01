@@ -196,3 +196,34 @@ func (r *ObservationRecorder) calculateConvergenceMetrics() *ConvergenceMetrics 
 
 	return metrics
 }
+
+// RestoreTimeline loads a previously saved timeline for resuming evaluations
+func (r *ObservationRecorder) RestoreTimeline(timeline *ObservationTimeline) {
+	if timeline == nil {
+		return
+	}
+
+	// Restore timeline data
+	r.timeline.Observations = timeline.Observations
+	r.timeline.ConsensusHistory = timeline.ConsensusHistory
+	r.timeline.PositionChanges = timeline.PositionChanges
+	r.timeline.ConvergenceMetrics = timeline.ConvergenceMetrics
+
+	// Rebuild previousRound map from last round's observations
+	if len(timeline.Observations) > 0 {
+		// Find max round number
+		maxRound := 0
+		for _, obs := range timeline.Observations {
+			if obs.Round > maxRound {
+				maxRound = obs.Round
+			}
+		}
+
+		// Extract last observation per agent
+		for _, obs := range timeline.Observations {
+			if obs.Round == maxRound {
+				r.previousRound[obs.AgentName] = obs
+			}
+		}
+	}
+}

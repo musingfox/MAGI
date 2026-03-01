@@ -122,6 +122,33 @@ func (o *DefaultOrchestrator) Evaluate(ctx context.Context, req EvaluationReques
 	o.evaluations.Store(evaluationID, state)
 	defer o.evaluations.Delete(evaluationID)
 
+
+	// Phase 0.5: Resume Detection (NEW)
+	if req.ResumeContext != nil {
+		logger.Info("Resume mode detected",
+			zap.String("topic", req.Topic),
+			zap.Int("previous_rounds", len(req.ResumeContext.PreviousRounds)))
+
+		// Validate resume context
+		if err := validateResumeContext(req.ResumeContext); err != nil {
+			state.updateStatus(StatusFailed)
+			return nil, fmt.Errorf("invalid resume context: %w", err)
+		}
+
+		// Restore previous timeline
+		if req.ResumeContext.PreviousTimeline != nil {
+			recorder.RestoreTimeline(req.ResumeContext.PreviousTimeline)
+		}
+
+		// Build focused context for agents
+		focusedTopic := buildResumedTopic(req.Topic, req.ResumeContext)
+		req.Topic = focusedTopic
+
+		logger.Info("Resume context applied",
+			zap.Int("previous_rounds", len(req.ResumeContext.PreviousRounds)),
+			zap.String("additional_context", req.ResumeContext.AdditionalContext))
+	}
+
 	// Phase 2: Validate configuration
 	if len(req.Agents) < 2 {
 		state.updateStatus(StatusFailed)
@@ -549,4 +576,62 @@ func generateClarificationQuestions(divergentPoints []string) []string {
 	}
 
 	return questions
+}
+
+// validateResumeContext validates resume context for continuation
+func validateResumeContext(ctx *ResumeContext) error {
+	if ctx == nil {
+		return fmt.Errorf("resume context is nil")
+	}
+
+	if ctx.PreviousResult == nil {
+		return fmt.Errorf("previous result is required")
+	}
+
+	// Can only resume divergent or partial consensus evaluations
+	if ctx.PreviousResult.Status == StatusConsensus {
+		return fmt.Errorf("cannot resume - evaluation already reached consensus")
+	}
+
+	if ctx.PreviousTimeline == nil {
+		return fmt.Errorf("previous timeline is required")
+	}
+
+	return nil
+}
+
+// buildResumedTopic creates a focused topic prompt for resumed evaluations
+func buildResumedTopic(originalTopic string, resumeCtx *ResumeContext) string {
+	var sb strings.Builder
+
+	sb.WriteString("=== RESUMED EVALUATION ===\n\n")
+	sb.WriteString(fmt.Sprintf("Original topic: %s\n\n", originalTopic))
+
+	// Include consensus status from previous run
+	if resumeCtx.PreviousResult != nil && resumeCtx.PreviousResult.ConsensusResult != nil {
+		consensus := resumeCtx.PreviousResult.ConsensusResult
+		sb.WriteString(fmt.Sprintf("Previous status: %s (confidence: %.0f%%)\n",
+			consensus.Status, consensus.Confidence*100))
+
+		if consensus.MajorityPosition != "" {
+			sb.WriteString(fmt.Sprintf("Majority position: %s\n", consensus.MajorityPosition))
+		}
+
+		if len(consensus.DivergentPoints) > 0 {
+			sb.WriteString("\nDivergent points:\n")
+			for _, point := range consensus.DivergentPoints {
+				sb.WriteString(fmt.Sprintf("- %s\n", point))
+			}
+		}
+	}
+
+	// Include user's additional context
+	if resumeCtx.AdditionalContext != "" {
+		sb.WriteString(fmt.Sprintf("\n=== ADDITIONAL CONTEXT ===\n\n%s\n\n",
+			resumeCtx.AdditionalContext))
+	}
+
+	sb.WriteString("\nPlease reconsider the topic with the above context.\n")
+
+	return sb.String()
 }

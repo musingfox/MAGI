@@ -27,6 +27,22 @@ type EvaluationRequest struct {
 	MaxDiscussionRounds int                 `json:"max_discussion_rounds"`
 	Timeout             time.Duration       `json:"timeout"`
 	ContinuationConfig  *ContinuationConfig `json:"continuation_config,omitempty"`
+	ResumeContext       *ResumeContext      `json:"resume_context,omitempty"` // NEW: for resuming evaluations
+}
+
+// ResumeContext provides state for resuming an evaluation
+type ResumeContext struct {
+	// PreviousResult: the last evaluation result (must be divergent)
+	PreviousResult *EvaluationResult `json:"previous_result"`
+
+	// PreviousTimeline: observation history from previous run
+	PreviousTimeline *ObservationTimeline `json:"previous_timeline"`
+
+	// PreviousRounds: discussion round snapshots
+	PreviousRounds []DiscussionRoundSnapshot `json:"previous_rounds"`
+
+	// AdditionalContext: user-provided clarification for agents
+	AdditionalContext string `json:"additional_context,omitempty"`
 }
 
 // AgentConfig defines configuration for a single agent
