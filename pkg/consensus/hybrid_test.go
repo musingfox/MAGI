@@ -22,7 +22,7 @@ func TestHybridConsensusEngine_Strategy(t *testing.T) {
 	mock := &mockProvider{
 		response: makeConsensusJudgeResponse("consensus_reached", "Proceed", 0.9),
 	}
-	judge := NewLLMJudgeEngine(mock, "mock-model")
+	judge := NewLLMJudgeEngine(mock, "mock-model", "")
 	engine := NewHybridConsensusEngine(structured, judge, 0.7)
 
 	assert.Equal(t, "hybrid", engine.Strategy())
@@ -33,7 +33,7 @@ func TestHybridConsensusEngine_StructuredEngineSufficient(t *testing.T) {
 	structured := NewStructuredConsensusEngine(0.8)
 
 	mock := &mockProvider{}
-	judge := NewLLMJudgeEngine(mock, "mock-model")
+	judge := NewLLMJudgeEngine(mock, "mock-model", "")
 	engine := NewHybridConsensusEngine(structured, judge, 0.7)
 
 	ctx := context.Background()
@@ -82,7 +82,7 @@ func TestHybridConsensusEngine_FallbackToJudge(t *testing.T) {
 	mock := &mockProvider{
 		response: makeConsensusJudgeResponse("consensus_reached", "Proceed semantically", 0.85),
 	}
-	judge := NewLLMJudgeEngine(mock, "mock-model")
+	judge := NewLLMJudgeEngine(mock, "mock-model", "")
 
 	// fallback threshold: if structured confidence < 0.7, use judge
 	engine := NewHybridConsensusEngine(structured, judge, 0.7)
@@ -135,7 +135,7 @@ func TestHybridConsensusEngine_JudgeFallsBackOnJudgeError(t *testing.T) {
 	mock := &mockProvider{
 		err: fmt.Errorf("API unavailable"),
 	}
-	judge := NewLLMJudgeEngine(mock, "mock-model")
+	judge := NewLLMJudgeEngine(mock, "mock-model", "")
 	engine := NewHybridConsensusEngine(structured, judge, 0.7)
 
 	ctx := context.Background()
@@ -180,7 +180,7 @@ func TestHybridConsensusEngine_JudgeFallsBackOnJudgeError(t *testing.T) {
 func TestHybridConsensusEngine_EmptyResponses(t *testing.T) {
 	structured := NewStructuredConsensusEngine(0.8)
 	mock := &mockProvider{}
-	judge := NewLLMJudgeEngine(mock, "mock-model")
+	judge := NewLLMJudgeEngine(mock, "mock-model", "")
 	engine := NewHybridConsensusEngine(structured, judge, 0.7)
 
 	ctx := context.Background()
@@ -194,7 +194,7 @@ func TestHybridConsensusEngine_EmptyResponses(t *testing.T) {
 func TestHybridConsensusEngine_ContextCancellation(t *testing.T) {
 	structured := NewStructuredConsensusEngine(0.8)
 	mock := &mockProvider{}
-	judge := NewLLMJudgeEngine(mock, "mock-model")
+	judge := NewLLMJudgeEngine(mock, "mock-model", "")
 	engine := NewHybridConsensusEngine(structured, judge, 0.7)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -232,7 +232,7 @@ func TestHybridConsensusEngine_ReasoningExplainsFallback(t *testing.T) {
 			"Agents have very different perspectives",
 		),
 	}
-	judge := NewLLMJudgeEngine(mock, "mock-model")
+	judge := NewLLMJudgeEngine(mock, "mock-model", "")
 	engine := NewHybridConsensusEngine(structured, judge, 0.7)
 
 	ctx := context.Background()

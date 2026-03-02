@@ -31,10 +31,13 @@ type AgentConfig struct {
 
 // ConsensusConfig contains consensus detection settings
 type ConsensusConfig struct {
-	Strategy            string  `toml:"strategy" mapstructure:"strategy"`               // structured | judge
+	Strategy            string  `toml:"strategy" mapstructure:"strategy"`               // judge (default) | structured | hybrid
 	Threshold           float64 `toml:"threshold" mapstructure:"threshold"`
 	MaxDiscussionRounds int     `toml:"max_discussion_rounds" mapstructure:"max_discussion_rounds"`
 	EnableLLMJudge      bool    `toml:"enable_llm_judge" mapstructure:"enable_llm_judge"`
+	JudgeProvider       string  `toml:"judge_provider" mapstructure:"judge_provider"`             // e.g. "openai", "ollama"
+	JudgeModel          string  `toml:"judge_model" mapstructure:"judge_model"`                   // e.g. "gpt-4o", "qwen3:latest"
+	JudgeSystemPrompt   string  `toml:"judge_system_prompt" mapstructure:"judge_system_prompt"`   // custom system prompt (empty = default)
 }
 
 // ExecutionConfig contains execution settings

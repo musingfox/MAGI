@@ -63,7 +63,7 @@ func makeJudgeResponse(status, majority string, agreementPoints, divergentPoints
 
 func TestLLMJudgeEngine_Strategy(t *testing.T) {
 	mock := &mockProvider{}
-	engine := NewLLMJudgeEngine(mock, "mock-model")
+	engine := NewLLMJudgeEngine(mock, "mock-model", "")
 	assert.Equal(t, "judge", engine.Strategy())
 }
 
@@ -81,7 +81,7 @@ func TestLLMJudgeEngine_DetectConsensus_ConsensusReached(t *testing.T) {
 		),
 	}
 
-	engine := NewLLMJudgeEngine(mock, "mock-model")
+	engine := NewLLMJudgeEngine(mock, "mock-model", "")
 	ctx := context.Background()
 
 	responses := []core.AgentResponse{
@@ -127,7 +127,7 @@ func TestLLMJudgeEngine_DetectConsensus_Divergent(t *testing.T) {
 		),
 	}
 
-	engine := NewLLMJudgeEngine(mock, "mock-model")
+	engine := NewLLMJudgeEngine(mock, "mock-model", "")
 	ctx := context.Background()
 
 	responses := []core.AgentResponse{
@@ -179,7 +179,7 @@ func TestLLMJudgeEngine_DetectConsensus_PartialConsensus(t *testing.T) {
 		),
 	}
 
-	engine := NewLLMJudgeEngine(mock, "mock-model")
+	engine := NewLLMJudgeEngine(mock, "mock-model", "")
 	ctx := context.Background()
 
 	responses := []core.AgentResponse{
@@ -222,7 +222,7 @@ func TestLLMJudgeEngine_DetectConsensus_ProviderError(t *testing.T) {
 		err: fmt.Errorf("API rate limit exceeded"),
 	}
 
-	engine := NewLLMJudgeEngine(mock, "mock-model")
+	engine := NewLLMJudgeEngine(mock, "mock-model", "")
 	ctx := context.Background()
 
 	responses := []core.AgentResponse{
@@ -245,7 +245,7 @@ func TestLLMJudgeEngine_DetectConsensus_ProviderError(t *testing.T) {
 
 func TestLLMJudgeEngine_DetectConsensus_EmptyResponses(t *testing.T) {
 	mock := &mockProvider{}
-	engine := NewLLMJudgeEngine(mock, "mock-model")
+	engine := NewLLMJudgeEngine(mock, "mock-model", "")
 	ctx := context.Background()
 
 	result, err := engine.DetectConsensus(ctx, []core.AgentResponse{})
@@ -260,7 +260,7 @@ func TestLLMJudgeEngine_DetectConsensus_ContextCancellation(t *testing.T) {
 		response: makeJudgeResponse("consensus_reached", "Proceed", []string{}, []string{}, []string{}, 0.9, "ok"),
 	}
 
-	engine := NewLLMJudgeEngine(mock, "mock-model")
+	engine := NewLLMJudgeEngine(mock, "mock-model", "")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -288,7 +288,7 @@ func TestLLMJudgeEngine_DetectConsensus_BuildsPromptCorrectly(t *testing.T) {
 		response: makeJudgeResponse("consensus_reached", "Proceed", []string{"Market demand"}, []string{}, []string{}, 0.9, "ok"),
 	}
 
-	engine := NewLLMJudgeEngine(mock, "mock-model")
+	engine := NewLLMJudgeEngine(mock, "mock-model", "")
 	ctx := context.Background()
 
 	responses := []core.AgentResponse{
@@ -332,7 +332,7 @@ func TestLLMJudgeEngine_DetectConsensus_InvalidJudgeResponse(t *testing.T) {
 		},
 	}
 
-	engine := NewLLMJudgeEngine(mock, "mock-model")
+	engine := NewLLMJudgeEngine(mock, "mock-model", "")
 	ctx := context.Background()
 
 	responses := []core.AgentResponse{
@@ -351,4 +351,39 @@ func TestLLMJudgeEngine_DetectConsensus_InvalidJudgeResponse(t *testing.T) {
 	assert.Error(t, err)
 	assert.Nil(t, result)
 	assert.Contains(t, err.Error(), "failed to parse")
+}
+
+func TestLLMJudgeEngine_CustomSystemPrompt(t *testing.T) {
+	t.Run("uses default system prompt when empty", func(t *testing.T) {
+		mock := &mockProvider{
+			response: makeJudgeResponse("consensus_reached", "ok", []string{}, []string{}, []string{}, 0.9, "ok"),
+		}
+		engine := NewLLMJudgeEngine(mock, "mock-model", "")
+		ctx := context.Background()
+
+		responses := []core.AgentResponse{
+			{AgentName: "a1", StructuredData: &core.AgentStructuredResponse{Conclusion: "ok", Confidence: 0.9, Reasoning: []string{"r"}}},
+		}
+		_, _ = engine.DetectConsensus(ctx, responses)
+
+		require.Len(t, mock.calls, 1)
+		assert.Equal(t, defaultJudgeSystemPrompt, mock.calls[0].SystemPrompt)
+	})
+
+	t.Run("uses custom system prompt when provided", func(t *testing.T) {
+		mock := &mockProvider{
+			response: makeJudgeResponse("consensus_reached", "ok", []string{}, []string{}, []string{}, 0.9, "ok"),
+		}
+		customPrompt := "You are a custom judge."
+		engine := NewLLMJudgeEngine(mock, "mock-model", customPrompt)
+		ctx := context.Background()
+
+		responses := []core.AgentResponse{
+			{AgentName: "a1", StructuredData: &core.AgentStructuredResponse{Conclusion: "ok", Confidence: 0.9, Reasoning: []string{"r"}}},
+		}
+		_, _ = engine.DetectConsensus(ctx, responses)
+
+		require.Len(t, mock.calls, 1)
+		assert.Equal(t, customPrompt, mock.calls[0].SystemPrompt)
+	})
 }

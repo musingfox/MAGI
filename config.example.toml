@@ -35,10 +35,13 @@ temperature = 0.7
 
 # Consensus Configuration
 [consensus]
-strategy = "structured"  # structured | judge
+strategy = "judge"  # judge (default) | structured | hybrid
 threshold = 0.85  # 0.0 - 1.0
 max_discussion_rounds = 3
 enable_llm_judge = true  # Fallback to LLM judge for ambiguous cases
+judge_provider = "ollama"           # Provider for LLM judge (e.g. "openai", "ollama")
+judge_model = "qwen3:latest"       # Model for LLM judge
+# judge_system_prompt = "..."      # Optional custom system prompt for the judge
 
 # Execution Configuration
 [execution]

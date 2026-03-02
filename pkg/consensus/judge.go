@@ -23,15 +23,20 @@ type judgeVerdict struct {
 // LLMJudgeEngine implements consensus detection using an LLM as judge
 // Following L2 pseudocode from arch.md (lines 854-907)
 type LLMJudgeEngine struct {
-	provider providers.Provider
-	model    string
+	provider     providers.Provider
+	model        string
+	systemPrompt string // custom system prompt (empty = use default)
 }
 
+// defaultJudgeSystemPrompt is the built-in system prompt for the LLM judge
+const defaultJudgeSystemPrompt = "You are an impartial judge evaluating whether AI agents have reached consensus. Analyze their responses objectively. Respond ONLY with valid JSON matching the specified structure."
+
 // NewLLMJudgeEngine creates a new LLM judge engine
-func NewLLMJudgeEngine(provider providers.Provider, model string) *LLMJudgeEngine {
+func NewLLMJudgeEngine(provider providers.Provider, model string, systemPrompt string) *LLMJudgeEngine {
 	return &LLMJudgeEngine{
-		provider: provider,
-		model:    model,
+		provider:     provider,
+		model:        model,
+		systemPrompt: systemPrompt,
 	}
 }
 
@@ -57,9 +62,13 @@ func (e *LLMJudgeEngine) DetectConsensus(ctx context.Context, responses []core.A
 	prompt := buildJudgePrompt(responses)
 
 	// Phase 2: Create judge request
+	sysPrompt := defaultJudgeSystemPrompt
+	if e.systemPrompt != "" {
+		sysPrompt = e.systemPrompt
+	}
 	judgeReq := providers.CompletionRequest{
 		Prompt:       prompt,
-		SystemPrompt: "You are an impartial judge evaluating whether AI agents have reached consensus. Analyze their responses objectively. Respond ONLY with valid JSON matching the specified structure.",
+		SystemPrompt: sysPrompt,
 		Model:        e.model,
 		Temperature:  0.1,
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -201,10 +202,8 @@ func runEval(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to build evaluation request: %w", err)
 	}
 
-	// Create consensus engine builder
-	consensusBuilder := func(strategy string, threshold float64) core.ConsensusDetector {
-		return consensus.NewStructuredConsensusEngine(threshold)
-	}
+	// Create consensus engine builder (defaults to LLM judge)
+	consensusBuilder := buildConsensusBuilder(cfg, factory)
 
 	// Create orchestrator with consensus builder and discussion factory
 	orchestrator := core.NewDefaultOrchestrator(factory).
@@ -412,6 +411,57 @@ func buildDiscussionFacilitator(factory core.ProviderFactory) core.DiscussionFac
 	return &discussionFacilitatorAdapter{
 		manager: discussion.NewDiscussionManager(factory),
 	}
+}
+
+// buildConsensusBuilder creates a ConsensusEngineBuilder that respects the strategy config.
+// Default strategy is "judge" (LLM-based), which avoids the exact-string-match failure of structured mode.
+func buildConsensusBuilder(cfg *config.Config, factory *providers.Factory) core.ConsensusEngineBuilder {
+	return func(strategy string, threshold float64) core.ConsensusDetector {
+		switch strings.ToLower(strategy) {
+		case "structured":
+			return consensus.NewStructuredConsensusEngine(threshold)
+		case "hybrid":
+			judgeProvider, judgeModel := resolveJudgeProvider(cfg, factory)
+			structured := consensus.NewStructuredConsensusEngine(threshold)
+			judge := consensus.NewLLMJudgeEngine(judgeProvider, judgeModel, cfg.Consensus.JudgeSystemPrompt)
+			return consensus.NewHybridConsensusEngine(structured, judge, threshold*0.6)
+		default: // "judge" or empty — default to LLM judge
+			judgeProvider, judgeModel := resolveJudgeProvider(cfg, factory)
+			return consensus.NewLLMJudgeEngine(judgeProvider, judgeModel, cfg.Consensus.JudgeSystemPrompt)
+		}
+	}
+}
+
+// resolveJudgeProvider selects the provider and model for the LLM judge.
+// Priority: explicit config > openai > anthropic > first available.
+func resolveJudgeProvider(cfg *config.Config, factory *providers.Factory) (providers.Provider, string) {
+	// 1. Use explicit config if set
+	if cfg.Consensus.JudgeProvider != "" {
+		if p, err := factory.Get(cfg.Consensus.JudgeProvider); err == nil {
+			model := cfg.Consensus.JudgeModel
+			if model == "" {
+				model = p.SupportedModels()[0]
+			}
+			return p, model
+		}
+	}
+	// 2. Fallback: prefer openai > anthropic > first available
+	for _, name := range []string{"openai", "anthropic"} {
+		if p, err := factory.Get(name); err == nil {
+			model := cfg.Consensus.JudgeModel
+			if model == "" {
+				model = p.SupportedModels()[0]
+			}
+			return p, model
+		}
+	}
+	// 3. Last resort: first registered provider
+	list := factory.List()
+	if len(list) > 0 {
+		p, _ := factory.Get(list[0])
+		return p, p.SupportedModels()[0]
+	}
+	return nil, ""
 }
 
 // registerProviders registers all configured providers

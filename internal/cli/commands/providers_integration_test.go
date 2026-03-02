@@ -219,7 +219,10 @@ version = "1.0"
 		require.NoError(t, err)
 
 		registered := factory.List()
-		assert.Empty(t, registered)
+		// Ollama is always registered (defaults to localhost)
+		assert.Contains(t, registered, "ollama")
+		assert.NotContains(t, registered, "openai")
+		assert.NotContains(t, registered, "anthropic")
 	})
 }
 

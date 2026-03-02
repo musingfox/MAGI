@@ -584,7 +584,7 @@ func TestRegisterProviders(t *testing.T) {
 		assert.NotContains(t, registered, "gemini")
 	})
 
-	t.Run("registers no providers when none configured", func(t *testing.T) {
+	t.Run("registers ollama even when no API keys configured", func(t *testing.T) {
 		cfg := &config.Config{
 			Providers: config.ProvidersConfig{},
 		}
@@ -595,7 +595,9 @@ func TestRegisterProviders(t *testing.T) {
 		assert.NoError(t, err)
 
 		registered := factory.List()
-		assert.Empty(t, registered)
+		assert.Contains(t, registered, "ollama")
+		assert.NotContains(t, registered, "openai")
+		assert.NotContains(t, registered, "anthropic")
 	})
 }
 
@@ -724,5 +726,138 @@ func TestEvalCommandEdgeCases(t *testing.T) {
 		assert.Equal(t, 0.7, agent.Temperature)
 		assert.NotNil(t, agent.ResponseSchema)
 		assert.NotNil(t, agent.Extra)
+	})
+}
+
+func TestBuildConsensusBuilder(t *testing.T) {
+	t.Run("defaults to judge strategy", func(t *testing.T) {
+		cfg := &config.Config{
+			Providers: config.ProvidersConfig{
+				OpenAIAPIKey: "test-key",
+			},
+		}
+		factory := providers.NewFactory()
+		_ = registerProviders(cfg, factory)
+
+		builder := buildConsensusBuilder(cfg, factory)
+		detector := builder("", 0.85)
+
+		assert.Equal(t, "judge", detector.Strategy())
+	})
+
+	t.Run("returns structured engine for structured strategy", func(t *testing.T) {
+		cfg := &config.Config{}
+		factory := providers.NewFactory()
+
+		builder := buildConsensusBuilder(cfg, factory)
+		detector := builder("structured", 0.85)
+
+		assert.Equal(t, "structured", detector.Strategy())
+	})
+
+	t.Run("returns hybrid engine for hybrid strategy", func(t *testing.T) {
+		cfg := &config.Config{
+			Providers: config.ProvidersConfig{
+				OpenAIAPIKey: "test-key",
+			},
+		}
+		factory := providers.NewFactory()
+		_ = registerProviders(cfg, factory)
+
+		builder := buildConsensusBuilder(cfg, factory)
+		detector := builder("hybrid", 0.85)
+
+		assert.Equal(t, "hybrid", detector.Strategy())
+	})
+
+	t.Run("strategy matching is case-insensitive", func(t *testing.T) {
+		cfg := &config.Config{}
+		factory := providers.NewFactory()
+
+		builder := buildConsensusBuilder(cfg, factory)
+		detector := builder("STRUCTURED", 0.85)
+
+		assert.Equal(t, "structured", detector.Strategy())
+	})
+}
+
+func TestResolveJudgeProvider(t *testing.T) {
+	t.Run("uses explicit judge_provider from config", func(t *testing.T) {
+		cfg := &config.Config{
+			Consensus: config.ConsensusConfig{
+				JudgeProvider: "openai",
+				JudgeModel:    "gpt-4o",
+			},
+			Providers: config.ProvidersConfig{
+				OpenAIAPIKey: "test-key",
+			},
+		}
+		factory := providers.NewFactory()
+		_ = registerProviders(cfg, factory)
+
+		p, model := resolveJudgeProvider(cfg, factory)
+
+		assert.NotNil(t, p)
+		assert.Equal(t, "gpt-4o", model)
+	})
+
+	t.Run("falls back to first SupportedModel when judge_model empty", func(t *testing.T) {
+		cfg := &config.Config{
+			Consensus: config.ConsensusConfig{
+				JudgeProvider: "openai",
+			},
+			Providers: config.ProvidersConfig{
+				OpenAIAPIKey: "test-key",
+			},
+		}
+		factory := providers.NewFactory()
+		_ = registerProviders(cfg, factory)
+
+		p, model := resolveJudgeProvider(cfg, factory)
+
+		assert.NotNil(t, p)
+		assert.NotEmpty(t, model)
+	})
+
+	t.Run("prefers openai when no explicit provider", func(t *testing.T) {
+		cfg := &config.Config{
+			Providers: config.ProvidersConfig{
+				OpenAIAPIKey:    "test-key",
+				AnthropicAPIKey: "test-key-2",
+			},
+		}
+		factory := providers.NewFactory()
+		_ = registerProviders(cfg, factory)
+
+		p, _ := resolveJudgeProvider(cfg, factory)
+
+		assert.NotNil(t, p)
+		assert.Equal(t, "openai", p.Name())
+	})
+
+	t.Run("falls back to anthropic when openai unavailable", func(t *testing.T) {
+		cfg := &config.Config{
+			Providers: config.ProvidersConfig{
+				AnthropicAPIKey: "test-key",
+			},
+		}
+		factory := providers.NewFactory()
+		_ = registerProviders(cfg, factory)
+
+		p, _ := resolveJudgeProvider(cfg, factory)
+
+		assert.NotNil(t, p)
+		assert.Equal(t, "anthropic", p.Name())
+	})
+
+	t.Run("returns nil when no providers registered", func(t *testing.T) {
+		cfg := &config.Config{}
+		factory := providers.NewFactory()
+		// Don't register any providers
+
+		p, model := resolveJudgeProvider(cfg, factory)
+
+		assert.Nil(t, p)
+		assert.Empty(t, model)
 	})
 }

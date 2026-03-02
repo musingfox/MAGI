@@ -173,3 +173,10 @@ type bufferWriter struct {
 func (b *bufferWriter) Write(p []byte) (n int, err error) {
 	return b.Buffer.Write(p)
 }
+
+// saveHistory saves command history to file
+func (s *REPLSession) saveHistory() error {
+	// Future: implement history persistence
+	// For now, history is in-memory only
+	return nil
+}
