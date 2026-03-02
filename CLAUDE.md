@@ -178,7 +178,6 @@ Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>
 - Interface Lock: `.agents/templates/interface-lock.md`
 - Vertical Slicing: `.agents/templates/vertical-slicing.md`
 - Pre-Impl Checklist: `.agents/templates/pre-impl-checklist.md`
-- Retrospective (M3.5): `.agents/outputs/retrospective.md`
 
 ## Project Notes
 
