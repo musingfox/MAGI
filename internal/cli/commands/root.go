@@ -60,6 +60,7 @@ to reach consensus on complex topics through structured discussion.`,
 	rootCmd.AddCommand(NewEvalCmd())
 	rootCmd.AddCommand(NewConfigCmd())
 	rootCmd.AddCommand(NewProvidersCmd())
+	rootCmd.AddCommand(NewInteractiveCmd())
 
 	return rootCmd
 }
