@@ -83,31 +83,3 @@ func (c *ExitCommand) Name() string {
 func (c *ExitCommand) Help() string {
 	return "exit - Exit the REPL"
 }
-
-// StatusCommand displays current evaluation status (stub for Stage 3)
-type StatusCommand struct{}
-
-func (c *StatusCommand) Execute(ctx context.Context, session *REPLSession) error {
-	// Stub implementation for Stage 3
-	fmt.Fprint(session.output, "status command (not yet implemented)\n")
-	return nil
-}
-
-func (c *StatusCommand) Name() string { return "status" }
-func (c *StatusCommand) Help() string { return "status - Show evaluation status" }
-
-// TimelineCommand displays observation timeline (stub for Stage 3)
-type TimelineCommand struct {
-	roundNumber int
-}
-
-func (c *TimelineCommand) Execute(ctx context.Context, session *REPLSession) error {
-	// Stub implementation for Stage 3
-	fmt.Fprint(session.output, "timeline command (not yet implemented)\n")
-	return nil
-}
-
-func (c *TimelineCommand) Name() string { return "timeline" }
-func (c *TimelineCommand) Help() string {
-	return "timeline [round] - Show observation timeline"
-}

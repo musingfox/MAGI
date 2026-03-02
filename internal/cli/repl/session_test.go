@@ -123,11 +123,10 @@ func TestREPLSession_MultipleCommands(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Execute multiple commands
+	// Execute multiple commands (only non-eval commands work without orchestrator)
 	commands := []string{
 		"help",
-		"status",  // stub, should not error
-		"timeline", // stub, should not error
+		"status",  // should not error (shows "no evaluation")
 	}
 
 	for _, cmd := range commands {
