@@ -16,7 +16,7 @@ func TestNewREPLSession(t *testing.T) {
 	cfg := &config.Config{}
 	factory := providers.NewFactory()
 
-	session := NewREPLSession(cfg, factory)
+	session := NewREPLSession(cfg, factory, nil)
 
 	require.NotNil(t, session)
 	assert.Equal(t, cfg, session.cfg)
@@ -27,7 +27,7 @@ func TestNewREPLSession(t *testing.T) {
 }
 
 func TestREPLSession_HelpCommand(t *testing.T) {
-	session := NewREPLSession(&config.Config{}, providers.NewFactory())
+	session := NewREPLSession(&config.Config{}, providers.NewFactory(), nil)
 
 	var buf bytes.Buffer
 	session.SetOutput(&buf)
@@ -43,7 +43,7 @@ func TestREPLSession_HelpCommand(t *testing.T) {
 }
 
 func TestREPLSession_HelpCommandWithArg(t *testing.T) {
-	session := NewREPLSession(&config.Config{}, providers.NewFactory())
+	session := NewREPLSession(&config.Config{}, providers.NewFactory(), nil)
 
 	var buf bytes.Buffer
 	session.SetOutput(&buf)
@@ -58,7 +58,7 @@ func TestREPLSession_HelpCommandWithArg(t *testing.T) {
 }
 
 func TestREPLSession_ExitCommand(t *testing.T) {
-	session := NewREPLSession(&config.Config{}, providers.NewFactory())
+	session := NewREPLSession(&config.Config{}, providers.NewFactory(), nil)
 
 	var buf bytes.Buffer
 	session.SetOutput(&buf)
@@ -72,7 +72,7 @@ func TestREPLSession_ExitCommand(t *testing.T) {
 }
 
 func TestREPLSession_CommandHistory(t *testing.T) {
-	session := NewREPLSession(&config.Config{}, providers.NewFactory())
+	session := NewREPLSession(&config.Config{}, providers.NewFactory(), nil)
 	session.SetOutput(&bytes.Buffer{})
 
 	ctx := context.Background()
@@ -88,7 +88,7 @@ func TestREPLSession_CommandHistory(t *testing.T) {
 }
 
 func TestREPLSession_EmptyCommand(t *testing.T) {
-	session := NewREPLSession(&config.Config{}, providers.NewFactory())
+	session := NewREPLSession(&config.Config{}, providers.NewFactory(), nil)
 	session.SetOutput(&bytes.Buffer{})
 
 	ctx := context.Background()
@@ -103,7 +103,7 @@ func TestREPLSession_EmptyCommand(t *testing.T) {
 }
 
 func TestREPLSession_UnknownCommand(t *testing.T) {
-	session := NewREPLSession(&config.Config{}, providers.NewFactory())
+	session := NewREPLSession(&config.Config{}, providers.NewFactory(), nil)
 
 	var buf bytes.Buffer
 	session.SetOutput(&buf)
@@ -116,7 +116,7 @@ func TestREPLSession_UnknownCommand(t *testing.T) {
 }
 
 func TestREPLSession_MultipleCommands(t *testing.T) {
-	session := NewREPLSession(&config.Config{}, providers.NewFactory())
+	session := NewREPLSession(&config.Config{}, providers.NewFactory(), nil)
 
 	var buf bytes.Buffer
 	session.SetOutput(&buf)
@@ -140,7 +140,7 @@ func TestREPLSession_MultipleCommands(t *testing.T) {
 }
 
 func TestREPLSession_ContextCancellation(t *testing.T) {
-	session := NewREPLSession(&config.Config{}, providers.NewFactory())
+	session := NewREPLSession(&config.Config{}, providers.NewFactory(), nil)
 	session.SetOutput(&bytes.Buffer{})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Millisecond)

@@ -8,6 +8,8 @@ import (
 	"github.com/spf13/viper"
 	"magi/internal/cli/repl"
 	"magi/pkg/config"
+	"magi/pkg/consensus"
+	"magi/pkg/core"
 	"magi/pkg/providers"
 )
 
@@ -52,8 +54,18 @@ func runInteractive(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to register providers: %w", err)
 	}
 
+	// Create consensus engine builder
+	consensusBuilder := func(strategy string, threshold float64) core.ConsensusDetector {
+		return consensus.NewStructuredConsensusEngine(threshold)
+	}
+
+	// Create orchestrator (reuse helper from eval.go)
+	orchestrator := core.NewDefaultOrchestrator(factory).
+		WithConsensusBuilder(consensusBuilder).
+		WithDiscussionFactory(buildDiscussionFacilitator)
+
 	// Create REPL session
-	session := repl.NewREPLSession(cfg, factory)
+	session := repl.NewREPLSession(cfg, factory, orchestrator)
 
 	// Run REPL
 	ctx := context.Background()

@@ -48,7 +48,7 @@ func (c *HelpCommand) Execute(ctx context.Context, session *REPLSession) error {
 			fmt.Fprint(session.output, "timeline [round] - Show observation timeline\n")
 			fmt.Fprint(session.output, "Example: timeline 1\n")
 		default:
-			fmt.Fprint(session.output, "Unknown command: " + c.command + "\n")
+			fmt.Fprint(session.output, "Unknown command: "+c.command+"\n")
 		}
 	}
 	return nil
@@ -84,41 +84,11 @@ func (c *ExitCommand) Help() string {
 	return "exit - Exit the REPL"
 }
 
-// EvalCommand executes a new evaluation (stub for Stage 1)
-type EvalCommand struct {
-	topic string
-}
-
-func (c *EvalCommand) Execute(ctx context.Context, session *REPLSession) error {
-	// Stub implementation for Stage 1
-	fmt.Fprint(session.output, "eval command (not yet implemented)\n")
-	return nil
-}
-
-func (c *EvalCommand) Name() string { return "eval" }
-func (c *EvalCommand) Help() string { return "eval <topic> - Evaluate a topic" }
-
-// ContinueCommand continues previous evaluation (stub for Stage 1)
-type ContinueCommand struct {
-	additionalContext string
-}
-
-func (c *ContinueCommand) Execute(ctx context.Context, session *REPLSession) error {
-	// Stub implementation for Stage 1
-	fmt.Fprint(session.output, "continue command (not yet implemented)\n")
-	return nil
-}
-
-func (c *ContinueCommand) Name() string { return "continue" }
-func (c *ContinueCommand) Help() string {
-	return "continue [context] - Continue previous evaluation"
-}
-
-// StatusCommand displays current evaluation status (stub for Stage 1)
+// StatusCommand displays current evaluation status (stub for Stage 3)
 type StatusCommand struct{}
 
 func (c *StatusCommand) Execute(ctx context.Context, session *REPLSession) error {
-	// Stub implementation for Stage 1
+	// Stub implementation for Stage 3
 	fmt.Fprint(session.output, "status command (not yet implemented)\n")
 	return nil
 }
@@ -126,13 +96,13 @@ func (c *StatusCommand) Execute(ctx context.Context, session *REPLSession) error
 func (c *StatusCommand) Name() string { return "status" }
 func (c *StatusCommand) Help() string { return "status - Show evaluation status" }
 
-// TimelineCommand displays observation timeline (stub for Stage 1)
+// TimelineCommand displays observation timeline (stub for Stage 3)
 type TimelineCommand struct {
 	roundNumber int
 }
 
 func (c *TimelineCommand) Execute(ctx context.Context, session *REPLSession) error {
-	// Stub implementation for Stage 1
+	// Stub implementation for Stage 3
 	fmt.Fprint(session.output, "timeline command (not yet implemented)\n")
 	return nil
 }

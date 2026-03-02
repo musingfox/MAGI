@@ -9,8 +9,12 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"os/user"
+	"path/filepath"
+
 
 	"github.com/chzyer/readline"
+	"magi/internal/cli/state"
 	"magi/pkg/config"
 	"magi/pkg/core"
 	"magi/pkg/providers"
@@ -30,6 +34,9 @@ type REPLSession struct {
 	evaluationID string                 // Current evaluation ID
 	history      []string               // Command history
 
+	// State manager
+	stateManager state.StateManager
+
 	// Runtime
 	output     io.Writer    // Output writer (for testing)
 	sigChan    chan os.Signal
@@ -38,13 +45,25 @@ type REPLSession struct {
 }
 
 // NewREPLSession creates a new REPL session
-func NewREPLSession(cfg *config.Config, factory *providers.Factory) *REPLSession {
+func NewREPLSession(cfg *config.Config, factory *providers.Factory, orchestrator core.Orchestrator) *REPLSession {
+	// Determine state directory
+	stateDir := cfg.Storage.StatePath
+	if stateDir == "" {
+		if usr, err := user.Current(); err == nil {
+			stateDir = filepath.Join(usr.HomeDir, ".magi", "state")
+		} else {
+			stateDir = filepath.Join(".", ".magi", "state")
+		}
+	}
+
 	return &REPLSession{
-		cfg:        cfg,
-		factory:    factory,
-		output:     os.Stdout,
-		history:    make([]string, 0),
-		shouldExit: false,
+		cfg:          cfg,
+		factory:      factory,
+		orchestrator: orchestrator,
+		stateManager: state.NewFileStateManager(stateDir),
+		output:       os.Stdout,
+		history:      make([]string, 0),
+		shouldExit:   false,
 	}
 }
 
