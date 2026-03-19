@@ -1,0 +1,258 @@
+openapi: 3.0.3
+info:
+  title: MAGI Web API
+  description: |
+    REST + WebSocket API for the MAGI Multi-Agent Consensus Evaluation System.
+    Submit topics for evaluation by multiple AI agents and receive consensus results.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+paths:
+  /api/v1/health:
+    get:
+      summary: Health check
+      operationId: getHealth
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /api/v1/evaluations:
+    post:
+      summary: Start a new evaluation
+      description: |
+        Starts an async multi-agent evaluation. Returns 202 Accepted with a job ID.
+        Poll GET /api/v1/evaluations/{id} for status, or connect to the WebSocket endpoint
+        for real-time events.
+      operationId: createEvaluation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvaluationRequest'
+      responses:
+        '202':
+          description: Evaluation accepted and started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobResponse'
+        '400':
+          description: Invalid request body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/evaluations/{id}:
+    get:
+      summary: Get evaluation status or result
+      operationId: getEvaluation
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Current job state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobResponse'
+        '404':
+          description: Evaluation not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    delete:
+      summary: Cancel an evaluation
+      operationId: cancelEvaluation
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Evaluation cancelled
+        '404':
+          description: Evaluation not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/evaluations/{id}/ws:
+    get:
+      summary: Stream evaluation events via WebSocket
+      description: |
+        Upgrades the HTTP connection to WebSocket. Emits JSON events as the evaluation
+        progresses. Connection closes after a terminal event (complete, error, cancelled).
+
+        Event types:
+        - `started`: evaluation is now running
+        - `complete`: evaluation finished (result attached)
+        - `error`: evaluation failed (error message attached)
+        - `cancelled`: evaluation was cancelled
+      operationId: streamEvaluation
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '101':
+          description: Switching Protocols (WebSocket upgrade)
+        '404':
+          description: Evaluation not found
+
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: ok
+        version:
+          type: string
+          example: 1.0.0
+
+    EvaluationRequest:
+      type: object
+      required:
+        - topic
+        - agents
+      properties:
+        topic:
+          type: string
+          description: The topic or question for agents to evaluate
+          example: Should we adopt a microservices architecture?
+        agents:
+          type: array
+          minItems: 2
+          items:
+            $ref: '#/components/schemas/AgentConfig'
+        consensus_strategy:
+          type: string
+          enum: [judge, structured, hybrid]
+          default: judge
+        consensus_threshold:
+          type: number
+          minimum: 0
+          maximum: 1
+          default: 0.85
+        max_discussion_rounds:
+          type: integer
+          minimum: 0
+          default: 3
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          default: 60
+
+    AgentConfig:
+      type: object
+      required:
+        - name
+        - provider
+        - model
+      properties:
+        name:
+          type: string
+          example: Alpha
+        provider:
+          type: string
+          enum: [openai, anthropic, gemini, ollama]
+          example: anthropic
+        model:
+          type: string
+          example: claude-opus-4-6
+        system_prompt:
+          type: string
+        temperature:
+          type: number
+          minimum: 0
+          maximum: 2
+          default: 0.7
+
+    JobResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, running, consensus_reached, divergent, failed, cancelled]
+        created_at:
+          type: string
+          format: date-time
+        result:
+          $ref: '#/components/schemas/EvaluationResult'
+        error:
+          type: string
+
+    EvaluationResult:
+      type: object
+      properties:
+        id:
+          type: string
+        topic:
+          type: string
+        status:
+          type: string
+        discussion_rounds:
+          type: integer
+        total_time:
+          type: integer
+          description: Total evaluation time in nanoseconds
+        clarification_needed:
+          type: boolean
+        clarification_questions:
+          type: array
+          items:
+            type: string
+        final_conclusion:
+          type: string
+        consensus_result:
+          type: object
+        agent_responses:
+          type: array
+          items:
+            type: object
+
+    WebSocketEvent:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [started, complete, error, cancelled]
+        status:
+          type: string
+        result:
+          $ref: '#/components/schemas/EvaluationResult'
+        error:
+          type: string
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
